@@ -1764,9 +1764,10 @@ function init(){
 }
 document.addEventListener("DOMContentLoaded", init);
 
-/* ===== mockup-lite連携口（開発用・読み取り専用） =====
-   本人がmockup-liteスペースで実際のボタンを選択して実装指示を残すための部品一覧の提供。
-   発売・公開の時にはこのブロックごと外す。データや操作は渡さない。
+/* ===== mockup-lite連携口（開発用） =====
+   本人がmockup-liteスペースで実際のボタンを選択して実装指示を残すための部品一覧の提供と、
+   要望の場所を見るための画面移動（本棚／読書）だけを受け付ける。
+   発売・公開の時にはこのブロックごと外す。データ変更・その他の操作命令は受け付けない。
    仕様: ~/workspace/mockup-lite-bridge/PROTOCOL.md */
 (() => {
   if(window.parent === window) return; // 埋め込まれた時だけ有効
@@ -1926,13 +1927,36 @@ document.addEventListener("DOMContentLoaded", init);
       app: appInfo(), viewport: {width: innerWidth, height: innerHeight}, components: collect(),
     }, parentTarget);
   };
+  // 画面移動（2026-12-25本人承認）: 要望の場所を見るため、本棚／読書の移動と
+  // スクロール位置の復元だけを受け付ける。本の題名など利用者データは返さない。
+  // 読書画面は、どの本か特定できないため本棚からは開けない（開いている時だけ成功）。
+  const navigate = d => {
+    const reply = ok => window.parent.postMessage({
+      type: "mockup-lite:navigated", protocol: 1,
+      requestId: typeof d.requestId === "string" ? d.requestId : null,
+      ok, screen: appInfo().screen,
+    }, parentTarget);
+    const num = v => (typeof v === "number" && Number.isFinite(v)) ? Math.max(0, v) : 0;
+    if(d.screen === "本棚"){
+      if(!document.querySelector("#reader")?.hidden){
+        document.querySelector("#closeReaderBtn")?.click(); // 既存の「← 本棚」と同じ経路
+      }
+      requestAnimationFrame(() => { scrollTo(num(d.scrollX), num(d.scrollY)); reply(appInfo().screen === "本棚"); });
+    }else if(d.screen === "読書"){
+      reply(appInfo().screen === "読書"); // 読書中はスクロール位置を持たない
+    }else{
+      reply(false);
+    }
+  };
   addEventListener("message", e => {
     const d = e.data;
-    if(!d || d.type !== "mockup-lite:request-components" || d.protocol !== 1) return;
+    if(!d || d.protocol !== 1) return;
+    if(d.type !== "mockup-lite:request-components" && d.type !== "mockup-lite:navigate") return;
     if(allowed(e.origin)) parentTarget = e.origin;
     else if(opaque(e.origin)) parentTarget = "*"; // 例外形: 名前・位置・役割だけ
     else return;
-    send(typeof d.requestId === "string" ? d.requestId : null);
+    if(d.type === "mockup-lite:navigate") navigate(d);
+    else send(typeof d.requestId === "string" ? d.requestId : null);
   });
   // 連携口があることの通知。親の素性が見えない環境でも届くよう"*"で送り、
   // 親のリスナー登録前に取りこぼされないよう読み込み完了時にも送り直す。
