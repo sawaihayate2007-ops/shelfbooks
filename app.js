@@ -821,6 +821,27 @@ let lastTapAt = 0;
 /* 指の操作はページの上だけでなく画面全体（stage）で受ける。
    ページ上だけで受けると、指が余白にかかった瞬間にピンチが始まらない。
    iOS Safariのgestureイベントも併用し、ページ自体の拡大は止める。 */
+
+/* 拡大の中心保持: 画面上の点が「どのページの何割の位置か」を覚え、
+   描き直した後に同じ点が同じ画面位置に来るようスクロールを合わせる。
+   中央寄せレイアウトではスクロール量の倍率換算だけだとずれる。 */
+function captureAnchor(stage, clientX, clientY){
+  for(const wrap of $$("#spread .page")){
+    const r = wrap.getBoundingClientRect();
+    if(clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom){
+      return {page: wrap.dataset.page, fx: (clientX - r.left) / r.width, fy: (clientY - r.top) / r.height, x: clientX, y: clientY};
+    }
+  }
+  return null;
+}
+function restoreAnchor(stage, a){
+  if(!a) return;
+  const wrap = $(`#spread .page[data-page="${a.page}"]`);
+  if(!wrap) return;
+  const r = wrap.getBoundingClientRect();
+  stage.scrollLeft += (r.left + a.fx * r.width) - a.x;
+  stage.scrollTop += (r.top + a.fy * r.height) - a.y;
+}
 function attachStageGestures(){
   const stage = $("#readerStage");
   const spread = $("#spread");
@@ -837,7 +858,7 @@ function attachStageGestures(){
     pts.set(e.pointerId, {x:e.clientX, y:e.clientY, sx:e.clientX, sy:e.clientY, t:Date.now()});
     try{ stage.setPointerCapture(e.pointerId); }catch{}
     if(pts.size === 2){
-      pinch = {dist: dist2(), zoom: settings.zoom, center: center2()};
+      pinch = {dist: dist2(), zoom: settings.zoom, center: center2(), anchor: captureAnchor(stage, center2().x, center2().y)};
       pan = null;
     }else if(pts.size === 1){
       pan = {x:e.clientX, y:e.clientY, sl:stage.scrollLeft, st:stage.scrollTop, moved:false};
@@ -869,16 +890,11 @@ function attachStageGestures(){
     pts.delete(e.pointerId);
     if(pinch && pts.size < 2){
       const ratio = settings.zoom / pinch.zoom;
-      const sr = stage.getBoundingClientRect();
-      const pinchCenterX = pinch.center.x - sr.left, pinchCenterY = pinch.center.y - sr.top;
-      const cx = stage.scrollLeft + pinchCenterX, cy = stage.scrollTop + pinchCenterY;
+      const anchor = pinch.anchor;
       pinch = null;
       spread.style.transform = "";
       saveSettings();
-      renderSpread().then(() => {
-        stage.scrollLeft = cx * ratio - pinchCenterX;
-        stage.scrollTop = cy * ratio - pinchCenterY;
-      });
+      renderSpread().then(() => restoreAnchor(stage, anchor));
       pan = null;
       return;
     }
@@ -897,15 +913,9 @@ function attachStageGestures(){
       if(now - lastTapAt < 320){
         const oldZoom = settings.zoom;
         settings.zoom = oldZoom > 100 ? 100 : 200;
-        const sr = stage.getBoundingClientRect();
-        const tx = e.clientX - sr.left, ty = e.clientY - sr.top;
-        const sl = stage.scrollLeft, st = stage.scrollTop;
-        const ratio = settings.zoom / oldZoom;
+        const anchor = captureAnchor(stage, e.clientX, e.clientY);
         saveSettings();
-        renderSpread().then(() => {
-          stage.scrollLeft = (sl + tx) * ratio - tx;
-          stage.scrollTop = (st + ty) * ratio - ty;
-        });
+        renderSpread().then(() => restoreAnchor(stage, anchor));
         lastTapAt = 0; return;
       }
       lastTapAt = now;
@@ -923,7 +933,7 @@ function attachStageGestures(){
   // iOS Safari: ページ自体のピンチ拡大を止め、アプリの拡大に振り替える
   stage.addEventListener("gesturestart", e => { e.preventDefault(); gestureZoom = settings.zoom;
     const sr = stage.getBoundingClientRect();
-    gestureCenter = {x: e.clientX - sr.left, y: e.clientY - sr.top, sl: stage.scrollLeft, st: stage.scrollTop};
+    gestureCenter = captureAnchor(stage, e.clientX, e.clientY);
   });
   stage.addEventListener("gesturechange", e => {
     e.preventDefault();
@@ -941,9 +951,7 @@ function attachStageGestures(){
     gestureZoom = null; gestureCenter = null;
     spread.style.transform = "";
     saveSettings();
-    renderSpread().then(() => {
-      if(c){ stage.scrollLeft = (c.sl + c.x) * ratio - c.x; stage.scrollTop = (c.st + c.y) * ratio - c.y; }
-    });
+    renderSpread().then(() => restoreAnchor(stage, c));
   });
 }
 
