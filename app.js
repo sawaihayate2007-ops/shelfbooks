@@ -183,6 +183,8 @@ function renderShelf(){
     return `<div class="folder-row" style="--depth:${depth}">
       <button data-folder="${escapeHtml(path)}" class="${filter === "folder:"+path ? "active" : ""}" title="${escapeHtml(path)}">${depth ? "↳ " : ""}${escapeHtml(leaf)} <span>${count || ""}</span></button>
       <button class="folder-add" data-add-child="${escapeHtml(path)}" title="${escapeHtml(path)}の中にフォルダを作る" aria-label="${escapeHtml(path)}の中にフォルダを作る">＋</button>
+      <button class="folder-add" data-rename-folder="${escapeHtml(path)}" title="名前変更・移動" aria-label="${escapeHtml(path)}の名前変更・移動">✎</button>
+      <button class="folder-add" data-delete-folder="${escapeHtml(path)}" title="フォルダを削除" aria-label="${escapeHtml(path)}を削除">🗑</button>
     </div>`;
   }).join("");
   $$("#folderList [data-folder]").forEach(btn => btn.onclick = () => { filter = "folder:" + btn.dataset.folder; renderShelf(); });
@@ -192,6 +194,37 @@ function renderShelf(){
     if(!name || !name.trim()) return;
     filter = "folder:" + addFolderPath(parent + "/" + name);
     renderShelf();
+  });
+  $$("#folderList [data-rename-folder]").forEach(btn => btn.onclick = async () => {
+    const oldPath = btn.dataset.renameFolder;
+    const input = prompt("新しいフォルダ名（パスで書くと移動もできる。例: 過去問/数学）", oldPath);
+    if(!input || !input.trim()) return;
+    const newPath = normalizeFolderPath(input);
+    if(!newPath || newPath === oldPath) return;
+    if(newPath.startsWith(oldPath + "/")){ toast("自分のフォルダの中へは移動できません"); return; }
+    folders = folders.map(f => f === oldPath || f.startsWith(oldPath + "/") ? newPath + f.slice(oldPath.length) : f);
+    if(!folders.includes(newPath)) folders.push(newPath);
+    saveFolders();
+    for(const b of books){
+      if(inFolder(b.folder, oldPath)){
+        b.folder = newPath + normalizeFolderPath(b.folder).slice(oldPath.length);
+        await dbPut("books", b);
+      }
+    }
+    if(filter === "folder:" + oldPath) filter = "folder:" + newPath;
+    renderShelf();
+    toast(`フォルダを「${newPath}」にしました`);
+  });
+  $$("#folderList [data-delete-folder]").forEach(btn => btn.onclick = async () => {
+    const path = btn.dataset.deleteFolder;
+    const inside = books.filter(b => inFolder(b.folder, path));
+    if(!confirm(`フォルダ「${path}」を削除しますか？中の本${inside.length}冊はフォルダなしに戻ります（本は消えません）。`)) return;
+    folders = folders.filter(f => !(f === path || f.startsWith(path + "/")));
+    saveFolders();
+    for(const b of inside){ b.folder = ""; await dbPut("books", b); }
+    if(filter === "folder:" + path) filter = "all";
+    renderShelf();
+    toast("フォルダを削除しました");
   });
 
   const grid = $("#bookGrid");
