@@ -847,9 +847,9 @@ function restoreAnchor(stage, a){
   stage.scrollTop += (r.top + a.fy * r.height) - a.y;
 }
 const view = {scale: 1, tx: 0, ty: 0};
-function applyView(){
+function applyView(clampEdges = true){
   const spread = $("#spread"), stage = $("#readerStage");
-  if(view.scale > 1){
+  if(clampEdges && view.scale > 1){
     const w = spread.offsetWidth * view.scale, h = spread.offsetHeight * view.scale;
     view.tx = clamp(view.tx, Math.min(0, stage.clientWidth - w), 0);
     view.ty = clamp(view.ty, Math.min(0, stage.clientHeight - h), 0);
@@ -859,7 +859,7 @@ function applyView(){
   settings.zoom = Math.round(view.scale * 100);
   syncZoomPill();
 }
-function zoomAt(clientX, clientY, newScale){
+function zoomAt(clientX, clientY, newScale, clampEdges = true){
   const stage = $("#readerStage"), sr = stage.getBoundingClientRect();
   const x = clientX - sr.left, y = clientY - sr.top;
   newScale = clamp(newScale, 1, 5);
@@ -868,7 +868,7 @@ function zoomAt(clientX, clientY, newScale){
   view.ty = y - (y - view.ty) * k;
   view.scale = newScale;
   if(view.scale <= 1.001){ view.scale = 1; view.tx = 0; view.ty = 0; }
-  applyView();
+  applyView(clampEdges);
 }
 function resetView(){ view.scale = 1; view.tx = 0; view.ty = 0; applyView(); }
 let sharpenTimer = null;
@@ -939,7 +939,7 @@ function attachStageGestures(){
       view.tx = (c.x - sr.left) - pinch.wx * view.scale;
       view.ty = (c.y - sr.top) - pinch.wy * view.scale;
       if(view.scale <= 1.001){ view.scale = 1; view.tx = 0; view.ty = 0; }
-      applyView();
+      applyView(false);
       return;
     }
     if(pan && pts.size === 1 && view.scale > 1){
@@ -982,7 +982,7 @@ function attachStageGestures(){
   stage.addEventListener("pointerup", finish);
   stage.addEventListener("pointercancel", finish);
   // iOS Safari: ページ自体のピンチ拡大を止め、アプリの拡大に振り替える
-  let touchPan = null;
+  let touchPan = null, touchMid = null;
   stage.addEventListener("touchstart", e => {
     if(e.touches.length === 1 && view.scale > 1 && !reader.penActive){
       const t = e.touches[0];
@@ -990,7 +990,11 @@ function attachStageGestures(){
     }else touchPan = null;
   }, {passive:true});
   stage.addEventListener("touchmove", e => {
-    if(e.touches.length > 1){ e.preventDefault(); touchPan = null; return; }
+    if(e.touches.length > 1){
+      e.preventDefault(); touchPan = null;
+      touchMid = {x:(e.touches[0].clientX+e.touches[1].clientX)/2, y:(e.touches[0].clientY+e.touches[1].clientY)/2};
+      return;
+    }
     if(touchPan && e.touches.length === 1 && view.scale > 1){
       e.preventDefault();
       const t = e.touches[0];
@@ -1004,14 +1008,24 @@ function attachStageGestures(){
   let gZoom = null;
   stage.addEventListener("gesturestart", e => {
     e.preventDefault();
-    gZoom = pinch ? null : {scale: view.scale, x: e.clientX, y: e.clientY};
+    const m = touchMid || {x: e.clientX, y: e.clientY};
+    const sr = stage.getBoundingClientRect();
+    gZoom = pinch ? null : {scale: view.scale,
+      wx: (m.x - sr.left - view.tx) / view.scale,
+      wy: (m.y - sr.top - view.ty) / view.scale};
   }, {passive:false});
   stage.addEventListener("gesturechange", e => {
     e.preventDefault();
     if(pinch || !gZoom) return;   // 指の動きで拡大できている時は二重に効かせない
-    zoomAt(gZoom.x, gZoom.y, gZoom.scale * e.scale);
+    const m = touchMid || {x: e.clientX, y: e.clientY};
+    const sr = stage.getBoundingClientRect();
+    view.scale = clamp(gZoom.scale * e.scale, 1, 5);
+    view.tx = (m.x - sr.left) - gZoom.wx * view.scale;
+    view.ty = (m.y - sr.top) - gZoom.wy * view.scale;
+    if(view.scale <= 1.001){ view.scale = 1; view.tx = 0; view.ty = 0; }
+    applyView(false);
   }, {passive:false});
-  stage.addEventListener("gestureend", e => { e.preventDefault(); gZoom = null; pts.clear(); pan = null; pinch = null; justPinchedUntil = Date.now() + 300; scheduleSharpen(); }, {passive:false});
+  stage.addEventListener("gestureend", e => { e.preventDefault(); gZoom = null; touchMid = null; applyView(); pts.clear(); pan = null; pinch = null; justPinchedUntil = Date.now() + 300; scheduleSharpen(); }, {passive:false});
 }
 
 function attachInkHandlers(ink, page){
