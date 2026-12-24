@@ -858,7 +858,9 @@ function attachStageGestures(){
     pts.set(e.pointerId, {x:e.clientX, y:e.clientY, sx:e.clientX, sy:e.clientY, t:Date.now()});
     try{ stage.setPointerCapture(e.pointerId); }catch{}
     if(pts.size === 2){
-      pinch = {dist: dist2(), zoom: settings.zoom, center: center2(), anchor: captureAnchor(stage, center2().x, center2().y)};
+      const c0 = center2(), spr = spread.getBoundingClientRect();
+      pinch = {dist: dist2(), zoom: settings.zoom, center: c0, anchor: captureAnchor(stage, c0.x, c0.y),
+               ox: c0.x - spr.left, oy: c0.y - spr.top};
       pan = null;
     }else if(pts.size === 1){
       pan = {x:e.clientX, y:e.clientY, sl:stage.scrollLeft, st:stage.scrollTop, moved:false};
@@ -871,9 +873,8 @@ function attachStageGestures(){
     if(pinch && pts.size === 2){
       e.preventDefault();
       settings.zoom = clamp(Math.round(pinch.zoom * dist2() / pinch.dist), 100, 500);
-      const sr = stage.getBoundingClientRect();
-      spread.style.transformOrigin = `${stage.scrollLeft + pinch.center.x - sr.left}px ${stage.scrollTop + pinch.center.y - sr.top}px`;
-      spread.style.transform = `scale(${settings.zoom / pinch.zoom})`;
+      spread.style.transformOrigin = `${pinch.ox}px ${pinch.oy}px`;
+      spread.style.transform = `scale(${settings.zoom / pinch.zoom})`; syncZoomPill();
       return;
     }
     if(pan && pts.size === 1 && settings.zoom > 100){
@@ -931,17 +932,19 @@ function attachStageGestures(){
   stage.addEventListener("pointerup", finish);
   stage.addEventListener("pointercancel", finish);
   // iOS Safari: ページ自体のピンチ拡大を止め、アプリの拡大に振り替える
+  stage.addEventListener("touchmove", e => { if(e.touches.length > 1) e.preventDefault(); }, {passive:false});
   stage.addEventListener("gesturestart", e => { e.preventDefault(); gestureZoom = settings.zoom;
     const sr = stage.getBoundingClientRect();
     gestureCenter = captureAnchor(stage, e.clientX, e.clientY);
+    const spr2 = spread.getBoundingClientRect();
+    gestureCenter = gestureCenter && {...gestureCenter, ox: e.clientX - spr2.left, oy: e.clientY - spr2.top};
   });
   stage.addEventListener("gesturechange", e => {
     e.preventDefault();
     if(gestureZoom == null) return;
     settings.zoom = clamp(Math.round(gestureZoom * e.scale), 100, 500);
-    const sr2 = stage.getBoundingClientRect();
-    spread.style.transformOrigin = `${stage.scrollLeft + e.clientX - sr2.left}px ${stage.scrollTop + e.clientY - sr2.top}px`;
-    spread.style.transform = `scale(${settings.zoom / gestureZoom})`;
+    if(gestureCenter) spread.style.transformOrigin = `${gestureCenter.ox}px ${gestureCenter.oy}px`;
+    spread.style.transform = `scale(${settings.zoom / gestureZoom})`; syncZoomPill();
   });
   stage.addEventListener("gestureend", e => {
     e.preventDefault();
@@ -952,7 +955,7 @@ function attachStageGestures(){
     spread.style.transform = "";
     saveSettings();
     renderSpread().then(() => restoreAnchor(stage, c));
-  });
+  }, {passive:false});
 }
 
 function attachInkHandlers(ink, page){
