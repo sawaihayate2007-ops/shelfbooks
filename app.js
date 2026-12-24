@@ -30,9 +30,9 @@ function formatBytes(n){
 const settings = Object.assign({
   view:"shelf", sort:"recent", tool:"pen", color:"#1a1a2e", inkWidth:3,
   inkInput:"pen-only", pressure:true, brightness:100, turn:"none", zoom:100,
-}, JSON.parse(localStorage.getItem("shelfbooks.settings") || "{}"));
+}, (()=>{try{return JSON.parse(localStorage.getItem("shelfbooks.settings")||"{}")}catch{return{}}})());
 function saveSettings(){ localStorage.setItem("shelfbooks.settings", JSON.stringify(settings)); }
-let folders = JSON.parse(localStorage.getItem("shelfbooks.folders") || "[]");
+let folders = (()=>{try{return JSON.parse(localStorage.getItem("shelfbooks.folders")||"[]")}catch{return[]}})();
 function saveFolders(){ localStorage.setItem("shelfbooks.folders", JSON.stringify(folders)); }
 /* フォルダは「数学/過去問/2025」のようなパスで持ち、何階層でも入れ子にできる */
 function normalizeFolderPath(p){
@@ -456,6 +456,7 @@ async function openReader(bookId){
   await renderSpread();
 }
 function closeReader(silent){
+  resetView();
   if(reader.pdf){ reader.pdf.destroy().catch(()=>{}); reader.pdf = null; }
   reader.objectUrls.forEach(u => URL.revokeObjectURL(u));
   reader.objectUrls.clear();
@@ -514,7 +515,7 @@ function saveStrokesSoon(page){
 /* ----- page rendering ----- */
 function stageBox(){
   const stage = $("#readerStage");
-  const padX = 108, padY = 64 + 150;
+  const padX = 184, padY = 140;
   return {
     w: Math.max(200, stage.clientWidth - padX),
     h: Math.max(200, stage.clientHeight - padY),
@@ -600,7 +601,9 @@ async function renderSpread(turnDir){
       c.height = Math.round(rect.height * dpr);
     }
     attachInkHandlers(active, pageNum);
-    drawStrokes(ink, await loadStrokes(pageNum));
+    const st = await loadStrokes(pageNum);
+    if(seq !== reader.renderSeq) return;
+    drawStrokes(ink, st);
   }
   if(settings.turn !== "none" && turnDir){
     spread.classList.remove("turn-slide-next","turn-slide-prev","turn-curl-next","turn-curl-prev");
@@ -645,6 +648,7 @@ async function goToPage(page, turnDir){
   const dir = turnDir || (next > reader.page ? "next" : "prev");
   flushAllStrokes(); // ページ切替前に書き込みを確定保存
   reader.page = next;
+  resetView();
   await renderSpread(dir);
 }
 const goNext = () => goToPage(reader.page + pageStep(), "next");
@@ -871,7 +875,9 @@ let sharpenTimer = null;
 function scheduleSharpen(){
   clearTimeout(sharpenTimer);
   sharpenTimer = setTimeout(async () => {
-    if(!reader.book || reader.book.kind !== "pdf") return;
+    if(!reader.book) return;
+    if(reader.penActive){ scheduleSharpen(); return; }
+    const seq = reader.renderSeq;
     const box = stageBox();
     const maxW = spreadMode() ? box.w / 2 : box.w;
     for(const wrap of $$("#spread .page")){
@@ -886,7 +892,9 @@ function scheduleSharpen(){
       redrawPage(pageNum);
       const old = $(".page-art", wrap);
       if(!old) continue;
+      if(reader.book.kind !== "pdf") continue;
       const art = await renderPageArt(pageNum, maxW, box.h, Math.min(view.scale, 4));
+      if(seq !== reader.renderSeq) return;
       art.style.width = old.style.width; art.style.height = old.style.height;
       old.replaceWith(art);
     }
@@ -907,6 +915,7 @@ function attachStageGestures(){
     if(canDraw(e)) return;   // 描く入力はink層が受ける
     if(reader.penActive || isPalm(e)) return;            // 書き込み中の手のひらは無視
     if(e.target.closest("button")) return;
+    for(const [id,p] of pts) if(Date.now() - p.t > 3000) pts.delete(id);
     pts.set(e.pointerId, {x:e.clientX, y:e.clientY, sx:e.clientX, sy:e.clientY, t:Date.now()});
     try{ stage.setPointerCapture(e.pointerId); }catch{}
     if(pts.size === 2){
@@ -942,7 +951,7 @@ function attachStageGestures(){
   const finish = e => {
     const p = pts.get(e.pointerId);
     pts.delete(e.pointerId);
-    if(pinch && pts.size < 2){ pinch = null; pan = null; justPinchedUntil = Date.now() + 300; saveSettings(); scheduleSharpen(); return; }
+    if(pinch && pts.size < 2){ pinch = null; justPinchedUntil = Date.now() + 300; if(pts.size === 1){ const r=[...pts.values()][0]; pan={x:r.x,y:r.y,tx:view.tx,ty:view.ty,moved:true}; } else pan=null; saveSettings(); scheduleSharpen(); return; }
     if(!p || e.type === "pointercancel" || Date.now() < justPinchedUntil){ pan = null; return; }
     const dx = e.clientX - p.sx, dy = e.clientY - p.sy, dt = Date.now() - p.t;
     const wasPan = pan && pan.moved;
@@ -984,7 +993,7 @@ function attachStageGestures(){
     if(pinch || !gZoom) return;   // 指の動きで拡大できている時は二重に効かせない
     zoomAt(gZoom.x, gZoom.y, gZoom.scale * e.scale);
   }, {passive:false});
-  stage.addEventListener("gestureend", e => { e.preventDefault(); gZoom = null; scheduleSharpen(); }, {passive:false});
+  stage.addEventListener("gestureend", e => { e.preventDefault(); gZoom = null; pts.clear(); pan = null; pinch = null; justPinchedUntil = Date.now() + 300; scheduleSharpen(); }, {passive:false});
 }
 
 function attachInkHandlers(ink, page){
@@ -1003,7 +1012,7 @@ function attachInkHandlers(ink, page){
       if(!reader.strokes.has(page)) reader.strokes.set(page, strokes);
       const before = [...strokes];
       if(settings.tool === "eraser"){
-        ink._erasing = {before, last: pointFromEvent(e, ink)};
+        ink._erasing = {before, last: pointFromEvent(e, ink), pointerId: e.pointerId};
         ink._eraseChanged = false;
         eraseAt(e, ink, page);
         return;
@@ -1266,7 +1275,7 @@ async function exportAnnotatedPdf(){
     // 右開きの順序をPDF側にも伝える（対応ビューアで右開きになる）
     try{
       const {PDFName, PDFString} = PDFLib;
-      doc.catalog.set(PDFName.of("PageLayout"), PDFName.of("TwoPageRight"));
+      doc.catalog.set(PDFName.of("PageLayout"), PDFName.of(book.direction === "ltr" ? "TwoPageLeft" : "TwoPageRight"));
       doc.catalog.set(PDFName.of("ViewerPreferences"),
         doc.context.obj({Direction: PDFName.of(book.direction === "ltr" ? "L2R" : "R2L")}));
     }catch{}
@@ -1276,7 +1285,7 @@ async function exportAnnotatedPdf(){
     a.href = url;
     a.download = book.title + "（書き込み入り）.pdf";
     a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
     toast("書き込み入りPDFを書き出しました");
   }catch(err){
     console.error(err);
@@ -1353,7 +1362,7 @@ function init(){
   $("#edgeRight").onclick = () => turnFromSide("right");
   $("#prevBtn").onclick = goPrev;
   $("#nextBtn").onclick = goNext;
-  $("#pageSlider").oninput = e => goToPage(Number(e.target.value));
+  let sliderTimer; $("#pageSlider").oninput = e => { const v = Number(e.target.value); $("#readerPageLabel").textContent = v + " / " + reader.book.pageCount + " ページ"; clearTimeout(sliderTimer); sliderTimer = setTimeout(() => goToPage(v), 180); };
   $("#pageInput").onchange = e => goToPage(Number(e.target.value));
   $("#tocBtn").onclick = showTocPanel;
   $("#textSearchBtn").onclick = showSearchPanel;
@@ -1458,10 +1467,15 @@ function init(){
   });
   addEventListener("pagehide", flushAllStrokes);
   document.addEventListener("visibilitychange", () => { if(document.hidden) flushAllStrokes(); });
-  let resizeTimer;
+  let resizeTimer, lastStageSize = "";
   addEventListener("resize", () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { if(reader.book) renderSpread(); }, 220);
+    resizeTimer = setTimeout(() => {
+      const st = $("#readerStage"), size = st.clientWidth + "x" + st.clientHeight;
+      if(size === lastStageSize || reader.penActive) return;
+      lastStageSize = size;
+      if(reader.book) renderSpread();
+    }, 220);
   });
   if("serviceWorker" in navigator && location.protocol.startsWith("http")){
     navigator.serviceWorker.register("sw.js", {updateViaCache: "none"}).then(r => r.update()).catch(()=>{});
