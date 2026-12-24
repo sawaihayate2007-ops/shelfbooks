@@ -1749,3 +1749,76 @@ function init(){
   refreshBooks();
 }
 document.addEventListener("DOMContentLoaded", init);
+
+/* ===== mockup-lite連携口（開発用・読み取り専用） =====
+   本人がmockup-liteスペースで実際のボタンを選択して実装指示を残すための部品一覧の提供。
+   発売・公開の時にはこのブロックごと外す。データや操作は渡さない。
+   仕様: ~/workspace/mockup-lite-bridge/PROTOCOL.md */
+(() => {
+  if(window.parent === window) return; // 埋め込まれた時だけ有効
+  // 応答する親オリジンの許可リスト（正規表現）。公開版ではこのブロックごと削除する。
+  const ALLOWED_PARENT_ORIGINS = [
+    /^https:\/\/([a-z0-9-]+\.)*muse\.ai$/,
+    /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/,
+  ];
+  const allowed = origin => ALLOWED_PARENT_ORIGINS.some(re => re.test(origin));
+  let parentOrigin = null; // 最初に許可された要求元のオリジン。返信はここへだけ送る
+  const appInfo = () => ({
+    name: "ShelfBooks",
+    version: (document.querySelector(".app-version")?.textContent || "").trim(),
+    screen: document.querySelector("#reader")?.hidden ? "本棚" : "読書",
+    url: location.origin + location.pathname,
+  });
+  const componentId = el => {
+    if(el.id) return el.id;
+    for(const key of ["view", "filter", "tool", "color", "size"]){
+      if(el.dataset && el.dataset[key]) return `data-${key}=${el.dataset[key]}`;
+    }
+    return el.tagName.toLowerCase();
+  };
+  const componentName = el => {
+    const label = el.getAttribute("aria-label") || el.title || el.placeholder ||
+      (el.tagName === "SELECT" ? el.getAttribute("aria-label") : "") ||
+      (el.textContent || "").replace(/\s+/g, " ").trim();
+    return (label || el.tagName.toLowerCase()).slice(0, 40);
+  };
+  const collect = () => {
+    const out = [];
+    const els = document.querySelectorAll("button, input, select, [role='button']");
+    for(const el of els){
+      if(out.length >= 200) break;
+      if(el.closest("#bookGrid, #folderList")) continue; // 本人のデータを含む領域は渡さない
+      const r = el.getBoundingClientRect();
+      if(r.width < 4 || r.height < 4) continue;
+      if(r.bottom < 0 || r.right < 0 || r.top > innerHeight || r.left > innerWidth) continue;
+      const style = getComputedStyle(el);
+      if(style.display === "none" || style.visibility === "hidden") continue;
+      out.push({
+        id: componentId(el),
+        name: componentName(el),
+        role: el.getAttribute("role") || el.tagName.toLowerCase(),
+        rect: {x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height)},
+      });
+    }
+    return out;
+  };
+  const send = requestId => {
+    if(!parentOrigin) return;
+    window.parent.postMessage({
+      type: "mockup-lite:components", protocol: 1, requestId: requestId ?? null,
+      app: appInfo(), viewport: {width: innerWidth, height: innerHeight}, components: collect(),
+    }, parentOrigin);
+  };
+  addEventListener("message", e => {
+    const d = e.data;
+    if(!d || d.type !== "mockup-lite:request-components" || d.protocol !== 1) return;
+    if(!allowed(e.origin)) return;
+    parentOrigin = e.origin;
+    send(typeof d.requestId === "string" ? d.requestId : null);
+  });
+  // 画面が変わったら一覧を送り直す（要求を受けた後だけ）
+  let timer = null;
+  const resend = () => { if(!parentOrigin) return; clearTimeout(timer); timer = setTimeout(() => send(null), 500); };
+  addEventListener("resize", resend);
+  new MutationObserver(resend).observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "class"]});
+})();
