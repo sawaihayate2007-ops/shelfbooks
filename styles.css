@@ -226,3 +226,11 @@ dialog label{display:grid;gap:.35rem;font-weight:600;font-size:.9rem}
 
 .folder-toggle{width:1.4rem;flex:none;padding:.2rem 0;color:var(--muted);font-size:1rem;line-height:1}
 .folder-toggle-spacer{width:1.4rem;flex:none}
+
+.menu-wrap{position:relative}
+#readerMenu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;display:flex;flex-direction:column;gap:.25rem;background:rgba(32,24,16,.97);border:1px solid rgba(247,234,210,.3);border-radius:12px;padding:.4rem;min-width:10rem}
+#readerMenu[hidden]{display:none}
+#readerMenu button{text-align:left;white-space:nowrap}
+#timerBox{display:inline-flex;align-items:center;gap:.2rem}
+#timerLabel{font-variant-numeric:tabular-nums;min-width:3.2em;text-align:center}
+#histBackBtn:disabled,#histFwdBtn:disabled{opacity:.35}

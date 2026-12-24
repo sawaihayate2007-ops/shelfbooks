@@ -424,6 +424,7 @@ const reader = {
   page: 1, renderSeq: 0,
   strokes: new Map(),          // page -> [stroke]
   undoStack: [], redoStack: [],
+  history: [], historyIndex: -1,
   penActive: false, lastPenUpAt: 0,
 };
 const isRtl = () => !reader.book || reader.book.direction !== "ltr";
@@ -448,6 +449,7 @@ async function openReader(bookId){
   closeReader(true);
   reader.book = book;
   reader.page = clamp(book.page || 1, 1, book.pageCount);
+  reader.history = [reader.page]; reader.historyIndex = 0;
   reader.strokes.clear(); reader.undoStack = []; reader.redoStack = [];
   $("#reader").hidden = false;
   document.body.style.overflow = "hidden";
@@ -657,12 +659,19 @@ function updateReaderChrome(){
   const btn = $("#bookmarkBtn");
   btn.textContent = marked ? "★ しおり" : "☆ しおり";
   btn.setAttribute("aria-pressed", marked);
+  $("#histBackBtn").disabled = reader.historyIndex <= 0;
+  $("#histFwdBtn").disabled = reader.historyIndex >= reader.history.length - 1;
   $("#brightnessVeil").style.opacity = String((100 - settings.brightness) / 100 * .75);
 }
-async function goToPage(page, turnDir){
+async function goToPage(page, turnDir, fromHistory){
   if(!reader.book) return;
   const next = clamp(page, 1, reader.book.pageCount);
   if(next === reader.page){ updateReaderChrome(); return; }
+  if(!fromHistory){
+    reader.history = reader.history.slice(0, reader.historyIndex + 1);
+    reader.history.push(next);
+    reader.historyIndex = reader.history.length - 1;
+  }
   const dir = turnDir || (next > reader.page ? "next" : "prev");
   flushAllStrokes(); // ページ切替前に書き込みを確定保存
   reader.page = next;
@@ -1358,6 +1367,38 @@ function openEdit(bookId){
 }
 
 /* ---------------- events ---------------- */
+let timer = {minutes: 25, remain: 25 * 60, running: false, id: null};
+function timerText(){ const m = Math.floor(timer.remain / 60), sec = timer.remain % 60; return m + ":" + String(sec).padStart(2, "0"); }
+function syncTimer(){ $("#timerLabel").textContent = timerText(); $("#timerToggleBtn").textContent = timer.running ? "⏸" : "▶"; $("#timerSetBtn").textContent = timer.minutes + "分"; }
+function initTimer(){
+  timer.minutes = settings.timerMinutes || 25;
+  timer.remain = timer.minutes * 60;
+  syncTimer();
+  $("#timerToggleBtn").onclick = () => {
+    if(timer.running){ clearInterval(timer.id); timer.running = false; }
+    else{
+      timer.running = true;
+      timer.id = setInterval(() => {
+        timer.remain--;
+        if(timer.remain <= 0){
+          timer.remain = 0; clearInterval(timer.id); timer.running = false;
+          toast("タイマー終了");
+          if(navigator.vibrate) navigator.vibrate(300);
+        }
+        syncTimer();
+      }, 1000);
+    }
+    syncTimer();
+  };
+  $("#timerResetBtn").onclick = () => { clearInterval(timer.id); timer.running = false; timer.remain = timer.minutes * 60; syncTimer(); };
+  $("#timerSetBtn").onclick = () => {
+    const input = prompt("タイマーは何分にしますか", String(timer.minutes));
+    if(input === null) return;
+    const n = clamp(Math.round(Number(input) || 0), 1, 600);
+    timer.minutes = n; settings.timerMinutes = n; saveSettings();
+    clearInterval(timer.id); timer.running = false; timer.remain = n * 60; syncTimer();
+  };
+}
 function init(){
   $("#sortSelect").value = settings.sort;
   $("#updateBtn").onclick = async () => {
@@ -1419,6 +1460,12 @@ function init(){
   // reader chrome
   attachStageGestures();
   $("#closeReaderBtn").onclick = () => closeReader();
+  $("#histBackBtn").onclick = () => { if(reader.historyIndex > 0){ reader.historyIndex--; goToPage(reader.history[reader.historyIndex], null, true); } };
+  $("#histFwdBtn").onclick = () => { if(reader.historyIndex < reader.history.length - 1){ reader.historyIndex++; goToPage(reader.history[reader.historyIndex], null, true); } };
+  $("#readerMenuBtn").onclick = e => { e.stopPropagation(); $("#readerMenu").hidden = !$("#readerMenu").hidden; };
+  document.addEventListener("click", e => { if(!e.target.closest(".menu-wrap")) $("#readerMenu").hidden = true; });
+  $("#readerMenu").addEventListener("click", () => { $("#readerMenu").hidden = true; });
+  initTimer();
   for(const [id, side] of [["#edgeLeft","left"],["#edgeRight","right"]]){
     const b = $(id);
     b.addEventListener("pointerup", e => { e.preventDefault(); turnFromSide(side); });
