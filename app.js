@@ -684,8 +684,6 @@ function updateReaderChrome(){
   const btn = $("#bookmarkBtn");
   btn.textContent = marked ? "★ しおり" : "☆ しおり";
   btn.setAttribute("aria-pressed", marked);
-  $("#histBackBtn").disabled = reader.historyIndex <= 0;
-  $("#histFwdBtn").disabled = reader.historyIndex >= reader.history.length - 1;
   $("#brightnessVeil").style.opacity = String((100 - settings.brightness) / 100 * .75);
 }
 async function goToPage(page, turnDir, fromHistory){
@@ -1540,8 +1538,6 @@ function init(){
   // reader chrome
   attachStageGestures();
   $("#closeReaderBtn").onclick = () => closeReader();
-  $("#histBackBtn").onclick = () => { if(reader.historyIndex > 0){ reader.historyIndex--; goToPage(reader.history[reader.historyIndex], null, true); } };
-  $("#histFwdBtn").onclick = () => { if(reader.historyIndex < reader.history.length - 1){ reader.historyIndex++; goToPage(reader.history[reader.historyIndex], null, true); } };
   $("#readerMenuBtn").onclick = e => { e.stopPropagation(); $("#readerMenu").hidden = !$("#readerMenu").hidden; };
   document.addEventListener("click", e => { if(!e.target.closest(".menu-wrap")) $("#readerMenu").hidden = true; });
   $("#readerMenu").addEventListener("click", () => { $("#readerMenu").hidden = true; });
