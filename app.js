@@ -1830,6 +1830,60 @@ document.addEventListener("DOMContentLoaded", init);
     const id = componentId(el);
     return id !== el.tagName.toLowerCase() ? id : ([...el.classList][0] || id);
   };
+  // 任意項目（2026-12-24本人承認・AI Studio改善案）: 置き場所の構造と特定の厚み。
+  // 座標だけだとabsolute固定の崩れる実装になるため、親のレイアウトと前後兄弟を添える。
+  const siblingInfo = sib => {
+    // 本人のデータを含む領域や、操作部品でない兄弟（題名など）は渡さない
+    if(!sib || sib.closest("#bookGrid, #folderList")) return null;
+    if(!sib.matches("button, input, select, [role='button']")) return null;
+    return {id: componentId(sib), name: componentLabel(sib)};
+  };
+  const componentLayout = el => {
+    const parent = el.parentElement;
+    if(!parent) return null;
+    const ps = getComputedStyle(parent);
+    return {
+      parentDisplay: ps.display,
+      flexDirection: ps.flexDirection,
+      justifyContent: ps.justifyContent,
+      alignItems: ps.alignItems,
+      gap: ps.gap,
+      position: getComputedStyle(el).position,
+      prevSibling: siblingInfo(el.previousElementSibling),
+      nextSibling: siblingInfo(el.nextElementSibling),
+    };
+  };
+  // 部品が参照しているCSS変数（インラインと一致するスタイル規則から var(--x) を拾う）
+  let cssRulesCache = null;
+  const allCssRules = () => {
+    if(cssRulesCache) return cssRulesCache;
+    cssRulesCache = [];
+    for(const sheet of document.styleSheets){
+      let rules;
+      try{ rules = sheet.cssRules; }catch{ continue; }
+      for(const rule of rules) if(rule.selectorText && rule.style) cssRulesCache.push(rule);
+    }
+    return cssRulesCache;
+  };
+  const componentCssVars = el => {
+    const names = new Set();
+    const scan = text => { for(const m of String(text).matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/g)) names.add(m[1]); };
+    scan(el.getAttribute("style") || "");
+    for(const rule of allCssRules()){
+      if(!rule.style.cssText.includes("var(--")) continue;
+      let match = false;
+      try{ match = el.matches(rule.selectorText); }catch{ continue; }
+      if(match) scan(rule.style.cssText);
+    }
+    if(!names.size) return null;
+    const cs = getComputedStyle(el);
+    const out = {};
+    for(const name of [...names].slice(0, 12)) out[name] = cs.getPropertyValue(name).trim();
+    return out;
+  };
+  const selectorCount = selector => {
+    try{ return document.querySelectorAll(selector).length; }catch{ return 1; }
+  };
   const collect = () => {
     const out = [];
     const els = document.querySelectorAll("button, input, select, [role='button']");
@@ -1841,6 +1895,7 @@ document.addEventListener("DOMContentLoaded", init);
       if(r.bottom < 0 || r.right < 0 || r.top > innerHeight || r.left > innerWidth) continue;
       const style = getComputedStyle(el);
       if(style.display === "none" || style.visibility === "hidden") continue;
+      const selector = componentSelector(el);
       out.push({
         id: componentId(el),
         name: componentLabel(el),
@@ -1852,7 +1907,11 @@ document.addEventListener("DOMContentLoaded", init);
           color: style.color,
           backgroundColor: style.backgroundColor,
         },
-        selector: componentSelector(el),
+        selector,
+        selectorCount: selectorCount(selector),
+        className: typeof el.className === "string" ? el.className : "",
+        cssVars: componentCssVars(el),
+        layout: componentLayout(el),
         componentName: componentCodeName(el),
         // 静的な部品はindex.html、生成される部品はapp.jsにある目安
         sourceFile: el.id ? "index.html" : "app.js",
