@@ -78,12 +78,23 @@ function loadPdfJs(){
 }
 async function openPdf(data){
   const lib = await loadPdfJs();
-  const cdn = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/";
   const task = lib.getDocument({
     data,
-    // 日本語PDFでフォントが埋め込まれていない場合に必要。これがないと文字が出ない
-    cMapUrl: cdn + "cmaps/", cMapPacked: true,
-    standardFontDataUrl: cdn + "standard_fonts/",
+    // 日本語PDFはAdobe-Japan1のCMapが読めないと字が全部消える（共テ過去問で実証）。
+    // CDN経由だと取得に失敗する環境があるため同梱して同一オリジンから読む
+    cMapPacked: true,
+    CMapReaderFactory: class {
+      async fetch({name}){
+        const {CMAPS} = await import("./vendor/cmaps-data.js");
+        const b64 = CMAPS[name];
+        if(!b64) throw new Error("CMap not bundled: " + name);
+        const bin = atob(b64);
+        const cMapData = new Uint8Array(bin.length);
+        for(let i = 0; i < bin.length; i++) cMapData[i] = bin.charCodeAt(i);
+        return {cMapData, isCompressed: true};
+      }
+    },
+    standardFontDataUrl: "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/standard_fonts/",
     // 埋め込み日本語フォントをFontFace経由にすると字が消えるPDFがあるため、
     // グリフの輪郭を直接描く方式に固定する
     disableFontFace: true,
