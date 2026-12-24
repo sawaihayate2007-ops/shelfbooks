@@ -1,4 +1,4 @@
-const CACHE = "shelfbooks-v2";
+const CACHE = "shelfbooks-v3";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "icon.svg", "manifest.webmanifest", "vendor/pdf.min.mjs", "vendor/pdf.worker.min.mjs"];
 
 self.addEventListener("install", event => {

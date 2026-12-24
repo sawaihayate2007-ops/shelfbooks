@@ -34,6 +34,32 @@ const settings = Object.assign({
 function saveSettings(){ localStorage.setItem("shelfbooks.settings", JSON.stringify(settings)); }
 let folders = JSON.parse(localStorage.getItem("shelfbooks.folders") || "[]");
 function saveFolders(){ localStorage.setItem("shelfbooks.folders", JSON.stringify(folders)); }
+/* フォルダは「数学/過去問/2025」のようなパスで持ち、何階層でも入れ子にできる */
+function normalizeFolderPath(p){
+  return String(p || "").split("/").map(x => x.trim()).filter(Boolean).join("/");
+}
+function allFolderPaths(){
+  const set = new Set();
+  for(const f of folders){
+    const parts = normalizeFolderPath(f).split("/").filter(Boolean);
+    for(let i = 1; i <= parts.length; i++) set.add(parts.slice(0, i).join("/"));
+  }
+  for(const b of books){
+    const parts = normalizeFolderPath(b.folder).split("/").filter(Boolean);
+    for(let i = 1; i <= parts.length; i++) set.add(parts.slice(0, i).join("/"));
+  }
+  return [...set].sort((a, b) => naturalCompare(a, b));
+}
+function inFolder(bookFolder, path){
+  const f = normalizeFolderPath(bookFolder);
+  return f === path || f.startsWith(path + "/");
+}
+function addFolderPath(path){
+  const p = normalizeFolderPath(path);
+  if(!p) return "";
+  if(!folders.includes(p)){ folders.push(p); saveFolders(); }
+  return p;
+}
 
 /* ---------------- IndexedDB ---------------- */
 const dbPromise = new Promise((resolve, reject) => {
@@ -133,7 +159,7 @@ function visibleBooks(){
     if(filter === "unread") return b.state === "unread";
     if(filter === "reading") return !!b.lastReadAt;
     if(filter === "bookmarked") return (b.bookmarks || []).length > 0;
-    if(filter.startsWith("folder:")) return b.folder === filter.slice(7);
+    if(filter.startsWith("folder:")) return inFolder(b.folder, filter.slice(7));
     return true;
   });
   const by = {
@@ -150,10 +176,23 @@ function renderShelf(){
   $("#countReading").textContent = books.filter(b => b.lastReadAt).length || "";
   $("#countBookmarked").textContent = books.filter(b => (b.bookmarks||[]).length).length || "";
   $$(".sidebar > button").forEach(btn => btn.classList.toggle("active", btn.dataset.filter === filter));
-  $("#folderList").innerHTML = folders.map(name =>
-    `<button data-folder="${escapeHtml(name)}" class="${filter === "folder:"+name ? "active" : ""}">${escapeHtml(name)} <span>${books.filter(b=>b.folder===name).length || ""}</span></button>`
-  ).join("");
-  $$("#folderList button").forEach(btn => btn.onclick = () => { filter = "folder:" + btn.dataset.folder; renderShelf(); });
+  $("#folderList").innerHTML = allFolderPaths().map(path => {
+    const depth = path.split("/").length - 1;
+    const leaf = path.split("/").pop();
+    const count = books.filter(b => inFolder(b.folder, path)).length;
+    return `<div class="folder-row" style="--depth:${depth}">
+      <button data-folder="${escapeHtml(path)}" class="${filter === "folder:"+path ? "active" : ""}" title="${escapeHtml(path)}">${depth ? "↳ " : ""}${escapeHtml(leaf)} <span>${count || ""}</span></button>
+      <button class="folder-add" data-add-child="${escapeHtml(path)}" title="${escapeHtml(path)}の中にフォルダを作る" aria-label="${escapeHtml(path)}の中にフォルダを作る">＋</button>
+    </div>`;
+  }).join("");
+  $$("#folderList [data-folder]").forEach(btn => btn.onclick = () => { filter = "folder:" + btn.dataset.folder; renderShelf(); });
+  $$("#folderList [data-add-child]").forEach(btn => btn.onclick = () => {
+    const parent = btn.dataset.addChild;
+    const name = prompt(`「${parent}」の中に作るフォルダ名（「2025/前期」のように / でさらに深くもできる）`);
+    if(!name || !name.trim()) return;
+    filter = "folder:" + addFolderPath(parent + "/" + name);
+    renderShelf();
+  });
 
   const grid = $("#bookGrid");
   grid.className = "book-grid view-" + settings.view;
@@ -795,10 +834,16 @@ function attachStageGestures(){
     const p = pts.get(e.pointerId);
     pts.delete(e.pointerId);
     if(pinch && pts.size < 2){
+      const ratio = settings.zoom / pinch.zoom;
+      const pinchCenterX = pinch.center.x, pinchCenterY = pinch.center.y;
+      const cx = stage.scrollLeft + pinchCenterX, cy = stage.scrollTop + pinchCenterY;
       pinch = null;
       spread.style.transform = "";
       saveSettings();
-      renderSpread();
+      renderSpread().then(() => {
+        stage.scrollLeft = cx * ratio - pinchCenterX;
+        stage.scrollTop = cy * ratio - pinchCenterY;
+      });
       pan = null;
       return;
     }
@@ -854,6 +899,7 @@ function attachInkHandlers(ink, page){
   ink.addEventListener("pointerdown", async e => {
     if(canDraw(e)){
       e.preventDefault();
+      $("#inkBar").classList.add("collapsed"); // 描き始めたらペンケースを畳む（数学アプリの実績）
       if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
       if(getSelection) getSelection().removeAllRanges();
       ink.setPointerCapture(e.pointerId);
@@ -1152,7 +1198,7 @@ function openEdit(bookId){
   editingBookId = bookId;
   $("#editTitle").value = book.title;
   $("#editFolder").innerHTML = `<option value="">（フォルダなし）</option>` +
-    folders.map(f => `<option ${f === book.folder ? "selected" : ""}>${escapeHtml(f)}</option>`).join("");
+    allFolderPaths().map(f => `<option value="${escapeHtml(f)}" ${f === book.folder ? "selected" : ""}>${"　".repeat(f.split("/").length - 1)}${escapeHtml(f)}</option>`).join("");
   $("#editState").value = book.state;
   $("#editDirection").value = book.direction;
   $("#editDialog").showModal();
@@ -1170,10 +1216,12 @@ function init(){
   $$(".segmented button").forEach(b => b.onclick = () => { settings.view = b.dataset.view; saveSettings(); renderShelf(); });
   $$(".sidebar > button").forEach(b => b.onclick = () => { filter = b.dataset.filter; renderShelf(); });
   $("#addFolderBtn").onclick = () => {
-    const name = prompt("フォルダ名（例: 数学、過去問、マンガ）");
+    const parent = filter.startsWith("folder:") ? filter.slice(7) : "";
+    const name = prompt(parent
+      ? `「${parent}」の中に作るフォルダ名（「2025/前期」のように / でさらに深くもできる）`
+      : "フォルダ名（「数学/過去問/2025」のように / で入れ子にできる）");
     if(!name || !name.trim()) return;
-    if(!folders.includes(name.trim())){ folders.push(name.trim()); saveFolders(); }
-    filter = "folder:" + name.trim();
+    filter = "folder:" + addFolderPath(parent ? parent + "/" + name : name);
     renderShelf();
   };
   // drag & drop
@@ -1255,6 +1303,32 @@ function init(){
     }
   };
   $("#exportPdfBtn").onclick = exportAnnotatedPdf;
+  $("#zoomResetBtn").onclick = () => { settings.zoom = 100; saveSettings(); renderSpread(); };
+  // ペンケース: ハンドルのタップで開閉、ドラッグで移動
+  (() => {
+    const bar = $("#inkBar"), handle = $("#inkHandle");
+    let drag = null;
+    handle.addEventListener("pointerdown", e => {
+      const r = bar.getBoundingClientRect();
+      drag = {x: e.clientX, y: e.clientY, left: r.left, top: r.top, moved: false};
+      handle.setPointerCapture(e.pointerId);
+    });
+    handle.addEventListener("pointermove", e => {
+      if(!drag) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if(Math.abs(dx) + Math.abs(dy) > 8) drag.moved = true;
+      if(drag.moved){
+        bar.style.left = clamp(drag.left + dx, 0, innerWidth - 60) + "px";
+        bar.style.top = clamp(drag.top + dy, 0, innerHeight - 60) + "px";
+        bar.style.right = "auto";
+        bar.style.transform = "none";
+      }
+    });
+    handle.addEventListener("pointerup", () => {
+      if(drag && !drag.moved) bar.classList.toggle("collapsed");
+      drag = null;
+    });
+  })();
   // keyboard: 矢印は開き方向に合わせる（右開きでは ← が次へ）
   addEventListener("keydown", e => {
     if($("#reader").hidden) return;
