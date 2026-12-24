@@ -9,10 +9,10 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.svg">
-<link rel="stylesheet" href="styles.css?v=20261224z4">
+<link rel="stylesheet" href="styles.css?v=20261224z5">
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js" defer></script>
-<script src="app.js?v=20261224z4" defer></script>
+<script src="app.js?v=20261224z5" defer></script>
 <style>
 /* 旧キャッシュのCSSが残ってもペンケースだけは右端縦置きにする */
 #inkBar{position:absolute;right:66px;top:50%;transform:translateY(-50%);flex-direction:column;max-width:none}
@@ -25,7 +25,7 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><div><h1>ShelfBooks</h1><p>本棚PDF・コミックビューア <span class="app-version">v31</span></p></div></div>
+  <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><div><h1>ShelfBooks</h1><p>本棚PDF・コミックビューア <span class="app-version">v32</span></p></div></div>
   <div class="top-actions">
     <label class="search"><span aria-hidden="true">⌕</span><input id="searchInput" type="search" placeholder="書籍名を検索" autocomplete="off"></label>
     <select id="sortSelect" aria-label="並び替え">
@@ -146,6 +146,8 @@
     <span class="undo-box"><button class="undo-btn" title="書き込みを元に戻す" aria-label="書き込みを元に戻す">↩</button><button class="redo-btn" title="書き込みをやり直す" aria-label="書き込みをやり直す">↪</button></span>
     <div class="reader-title"><strong id="readerTitle"></strong><span id="readerPageLabel"></span></div>
     <span id="timerBox"><span id="timerLabel">25:00</span><button id="timerToggleBtn" title="タイマー開始／ストップ">▶</button><button id="timerResetBtn" title="タイマーをリセット">↺</button><button id="timerSetBtn" title="タイマーの分数を決める">25分</button></span>
+    <button id="thumbBtn">一覧</button>
+    <button id="pinBtn" title="ピン留めしたページへ飛ぶ／戻る。長押しで今のページをピン留め">📌</button>
     <button id="tocBtn">目次・しおり</button>
     <button id="textSearchBtn">本文検索</button>
     <button id="zoomResetBtn" title="等倍に戻す">等倍</button>
@@ -154,9 +156,10 @@
       <button id="bookmarkBtn" aria-pressed="false">☆ しおり</button>
       <button id="clearPageBtn" title="このページの書き込みを消す">ページ消去</button>
       <button id="exportPdfBtn" title="書き込み入りのPDFを書き出す">PDF書き出し</button>
+      <button id="pinSetBtn">今のページをピン留め</button>
       <button id="readerSettingsBtn">表示設定</button>
     </span></span>
-    <span class="app-version" title="ShelfBooksのバージョン">v31</span>
+    <span class="app-version" title="ShelfBooksのバージョン">v32</span>
   </header>
 
   <footer id="readerFooter" class="reader-chrome">
@@ -180,6 +183,7 @@
     <label>ページ表示
       <select id="setSpread"><option value="auto">自動（横向きで見開き）</option><option value="single">1ページ</option><option value="spread">見開き2ページ</option></select>
     </label>
+    <label><input id="setCoverSingle" type="checkbox" checked> 表紙を1ページで表示する</label>
     <label>ページめくり
       <select id="setTurn"><option value="none">なし（最速）</option><option value="slide">スライド</option><option value="curl">カール風</option></select>
     </label>

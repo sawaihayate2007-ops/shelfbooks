@@ -443,12 +443,22 @@ function spreadMode(){
   if(reader.book.spread === "single") return false;
   return innerWidth >= 900 && innerWidth > innerHeight; // auto
 }
-function pageStep(){ return spreadMode() ? 2 : 1; }
+function coverSingle(){ return reader.book && reader.book.coverSingle !== false; }
+function pairStart(page){
+  if(!spreadMode()) return page;
+  if(coverSingle()){
+    if(page <= 1) return 1;
+    return page % 2 === 0 ? page : page - 1;
+  }
+  return page % 2 === 1 ? page : page - 1;
+}
 function visiblePages(){
   const total = reader.book.pageCount;
   if(!spreadMode()) return [reader.page];
-  const pages = [reader.page];
-  if(reader.page + 1 <= total) pages.push(reader.page + 1);
+  const start = pairStart(reader.page);
+  if(coverSingle() && start === 1) return [1];
+  const pages = [start];
+  if(start + 1 <= total) pages.push(start + 1);
   return pages; // 論理順。右開きでは CSS で右→左に並ぶ
 }
 
@@ -684,11 +694,12 @@ function updateReaderChrome(){
   const btn = $("#bookmarkBtn");
   btn.textContent = marked ? "★ しおり" : "☆ しおり";
   btn.setAttribute("aria-pressed", marked);
+  $("#pinBtn").textContent = book.pinPage ? `📌${book.pinPage}` : "📌";
   $("#brightnessVeil").style.opacity = String((100 - settings.brightness) / 100 * .75);
 }
 async function goToPage(page, turnDir, fromHistory){
   if(!reader.book) return;
-  const next = clamp(page, 1, reader.book.pageCount);
+  const next = pairStart(clamp(page, 1, reader.book.pageCount));
   if(next === reader.page){ updateReaderChrome(); return; }
   if(!fromHistory){
     reader.history = reader.history.slice(0, reader.historyIndex + 1);
@@ -701,9 +712,17 @@ async function goToPage(page, turnDir, fromHistory){
   resetView();
   await renderSpread(dir);
 }
-function maxPageStart(){ const t = reader.book ? reader.book.pageCount : 1; return spreadMode() ? Math.max(1, t - 1) : t; }
-const goNext = () => { if(reader.page < maxPageStart()) goToPage(Math.min(reader.page + pageStep(), maxPageStart()), "next"); };
-const goPrev = () => { if(reader.page > 1) goToPage(Math.max(reader.page - pageStep(), 1), "prev"); };
+function maxPageStart(){ const t = reader.book ? reader.book.pageCount : 1; return spreadMode() ? pairStart(t) : t; }
+const goNext = () => {
+  if(reader.page >= maxPageStart()) return;
+  const step = !spreadMode() ? 1 : (coverSingle() && reader.page === 1 ? 1 : 2);
+  goToPage(Math.min(reader.page + step, maxPageStart()), "next");
+};
+const goPrev = () => {
+  if(reader.page <= 1) return;
+  const step = !spreadMode() ? 1 : (coverSingle() && reader.page === 2 ? 1 : 2);
+  goToPage(Math.max(reader.page - step, 1), "prev");
+};
 /* 画面の左右どちらが「次」かは開き方向で決まる */
 function turnFromSide(side){ // side: "left" | "right"
   const nextSide = isRtl() ? "left" : "right";
@@ -1283,6 +1302,33 @@ async function showTocPanel(){
     if(btn.dataset.goto){ $("#readerPanel").hidden = true; goToPage(Number(btn.dataset.goto)); }
   });
 }
+let thumbSeq = 0;
+async function showThumbPanel(){
+  const book = reader.book;
+  const seq = ++thumbSeq;
+  const ink = new Set((await dbAnnotationsByBook(book.id)).filter(r => r.strokes.length).map(r => r.page));
+  openPanel("ページ一覧", `<div class="thumb-grid">` +
+    Array.from({length: book.pageCount}, (_, i) => i + 1).map(p =>
+      `<button class="thumb${visiblePages().includes(p) ? " current" : ""}" data-goto="${p}"><span class="thumb-img" data-thumb="${p}"></span><span>${p}${ink.has(p) ? " ✎" : ""}</span></button>`).join("") +
+    `</div>`);
+  $$("#panelBody [data-goto]").forEach(btn => btn.onclick = () => { $("#readerPanel").hidden = true; goToPage(Number(btn.dataset.goto)); });
+  for(let p = 1; p <= book.pageCount; p++){
+    if(seq !== thumbSeq || $("#readerPanel").hidden) return;
+    try{
+      const art = await renderPageArt(p, 150, 210);
+      const slot = $(`[data-thumb="${p}"]`);
+      if(slot){ art.style.width = "100%"; art.style.height = "auto"; slot.appendChild(art); }
+    }catch{}
+  }
+}
+async function setPin(){
+  const book = reader.book; if(!book) return;
+  book.pinPage = reader.page;
+  reader.pinReturn = null;
+  await dbPut("books", book);
+  updateReaderChrome();
+  toast(`${reader.page}ページをピン留めしました`);
+}
 function showSearchPanel(){
   openPanel("本文検索", `
     <div class="search-row"><input id="textSearchInput" type="search" placeholder="検索する言葉"><button id="textSearchGo" class="primary">検索</button></div>
@@ -1326,6 +1372,8 @@ function showSettingsPanel(){
   $("#setPressure").checked = settings.pressure;
   $("#setDirection").onchange = async e => { book.direction = e.target.value; await dbPut("books", book); renderSpread(); };
   $("#setSpread").onchange = async e => { book.spread = e.target.value; await dbPut("books", book); renderSpread(); };
+  $("#setCoverSingle").checked = book.coverSingle !== false;
+  $("#setCoverSingle").onchange = async e => { book.coverSingle = e.target.checked; await dbPut("books", book); renderSpread(); };
   $("#setTurn").onchange = e => { settings.turn = e.target.value; saveSettings(); };
   $("#setBrightness").oninput = e => { settings.brightness = Number(e.target.value); saveSettings(); updateReaderChrome(); };
   $("#setZoom").oninput = e => { const st = $("#readerStage").getBoundingClientRect(); zoomAt(st.left + st.width/2, st.top + st.height/2, Number(e.target.value)/100); saveSettings(); };
@@ -1555,6 +1603,21 @@ function init(){
   $("#pageSlider").onchange = e => goToPage(Number(e.target.value));
   $("#pageInput").onchange = e => goToPage(Number(e.target.value));
   $("#tocBtn").onclick = showTocPanel;
+  $("#thumbBtn").onclick = showThumbPanel;
+  $("#pinSetBtn").onclick = setPin;
+  (() => {
+    const btn = $("#pinBtn"); let timer = null, long = false;
+    btn.addEventListener("pointerdown", () => { long = false; timer = setTimeout(() => { long = true; setPin(); }, 600); });
+    btn.addEventListener("pointerup", () => clearTimeout(timer));
+    btn.addEventListener("pointercancel", () => clearTimeout(timer));
+    btn.onclick = () => {
+      if(long) return;
+      const book = reader.book; if(!book) return;
+      if(!book.pinPage){ setPin(); return; }
+      if(visiblePages().includes(book.pinPage) && reader.pinReturn){ const back = reader.pinReturn; reader.pinReturn = null; goToPage(back); }
+      else { reader.pinReturn = reader.page; goToPage(book.pinPage); }
+    };
+  })();
   $("#textSearchBtn").onclick = showSearchPanel;
   $("#readerSettingsBtn").onclick = showSettingsPanel;
   $("#closePanelBtn").onclick = () => { $("#readerPanel").hidden = true; };

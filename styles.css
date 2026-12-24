@@ -279,3 +279,8 @@ dialog label{display:grid;gap:.35rem;font-weight:600;font-size:.9rem}
 #inkBar.horizontal .pc-divider{width:1px;height:20px;margin:0 2px}
 .pc-size{width:32px;height:28px;border-radius:8px;border:0;background:transparent;color:#94a3b8;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
 .pc-size.active{background:#334155;color:#fff;box-shadow:0 0 0 1px #64748b}
+.thumb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px}
+.thumb{display:flex;flex-direction:column;gap:4px;align-items:center;padding:6px;border-radius:12px;border:1px solid #e5d9bd;background:#fff;cursor:pointer;font-size:.8rem}
+.thumb.current{outline:3px solid #2563eb}
+.thumb-img{display:block;width:100%;min-height:120px;background:#f3ead2}
+.thumb-img canvas,.thumb-img img{display:block;width:100%}
