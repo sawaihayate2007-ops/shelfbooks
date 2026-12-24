@@ -84,6 +84,10 @@ async function openPdf(data){
     // 日本語PDFでフォントが埋め込まれていない場合に必要。これがないと文字が出ない
     cMapUrl: cdn + "cmaps/", cMapPacked: true,
     standardFontDataUrl: cdn + "standard_fonts/",
+    // 埋め込み日本語フォントをFontFace経由にすると字が消えるPDFがあるため、
+    // グリフの輪郭を直接描く方式に固定する
+    disableFontFace: true,
+    useSystemFonts: false,
   });
   task.onPassword = (updatePassword, reason) => {
     const pw = prompt(reason === 1 ? "このPDFにはパスワードが必要です" : "パスワードが違います。もう一度入力してください");
