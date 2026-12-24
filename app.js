@@ -982,7 +982,25 @@ function attachStageGestures(){
   stage.addEventListener("pointerup", finish);
   stage.addEventListener("pointercancel", finish);
   // iOS Safari: ページ自体のピンチ拡大を止め、アプリの拡大に振り替える
-  stage.addEventListener("touchmove", e => { if(e.touches.length > 1) e.preventDefault(); }, {passive:false});
+  let touchPan = null;
+  stage.addEventListener("touchstart", e => {
+    if(e.touches.length === 1 && view.scale > 1 && !reader.penActive){
+      const t = e.touches[0];
+      touchPan = {x:t.clientX, y:t.clientY, tx:view.tx, ty:view.ty};
+    }else touchPan = null;
+  }, {passive:true});
+  stage.addEventListener("touchmove", e => {
+    if(e.touches.length > 1){ e.preventDefault(); touchPan = null; return; }
+    if(touchPan && e.touches.length === 1 && view.scale > 1){
+      e.preventDefault();
+      const t = e.touches[0];
+      view.tx = touchPan.tx + (t.clientX - touchPan.x);
+      view.ty = touchPan.ty + (t.clientY - touchPan.y);
+      applyView();
+    }
+  }, {passive:false});
+  stage.addEventListener("touchend", () => { touchPan = null; }, {passive:true});
+  stage.addEventListener("touchcancel", () => { touchPan = null; }, {passive:true});
   let gZoom = null;
   stage.addEventListener("gesturestart", e => {
     e.preventDefault();
