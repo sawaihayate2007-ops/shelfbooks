@@ -213,3 +213,9 @@ dialog label{display:grid;gap:.35rem;font-weight:600;font-size:.9rem}
 
 #inkBar{gap:.3rem!important;padding:.35rem .3rem!important}
 #inkBar.horizontal .ink-group{flex-direction:row}
+
+#inkBar{width:52px}
+#inkBar.horizontal{width:auto}
+.ink-group.colors{grid-template-columns:1fr}
+#inkHandle{cursor:grab;touch-action:none}
+#inkBar.collapsed{width:auto;border-radius:999px}

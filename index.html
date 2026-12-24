@@ -9,10 +9,10 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.svg">
-<link rel="stylesheet" href="styles.css?v=20261224e">
+<link rel="stylesheet" href="styles.css?v=20261224f">
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js" defer></script>
-<script src="app.js?v=20261224e" defer></script>
+<script src="app.js?v=20261224f" defer></script>
 <style>
 /* 旧キャッシュのCSSが残ってもペンケースだけは右端縦置きにする */
 #inkBar{position:absolute!important;right:66px!important;left:auto!important;bottom:auto!important;top:50%!important;transform:translateY(-50%)!important;flex-direction:column!important;max-width:none!important}
@@ -99,25 +99,20 @@
     <button id="inkOrient" title="縦⇄横を切り替える" aria-label="ペンケースの向きを切り替える">⇄</button>
     <button id="inkHandle" title="ペンケースを開く／畳む（ドラッグで移動）" aria-label="ペンケースを開く／畳む">✎</button>
     <div class="ink-group" role="group" aria-label="道具">
-      <button data-tool="pen" class="active" title="ペン（Apple Pencilだけで描けます）">✎ ペン</button>
-      <button data-tool="highlighter" title="蛍光ペン">▬ 蛍光</button>
-      <button data-tool="eraser" title="触れた線を消す">⌫ 消しゴム</button>
-      <button data-tool="hand" title="ペンでも描かず、ページ操作だけにする">✋ 操作</button>
+      <button data-tool="pen" class="active" title="ペン（Apple Pencilだけで描けます）" aria-label="ペン">✎</button>
+      <button data-tool="highlighter" title="蛍光ペン" aria-label="蛍光ペン">▬</button>
+      <button data-tool="eraser" title="触れた線を消す" aria-label="消しゴム">⌫</button>
+      <button data-tool="hand" title="ペンでも描かず、ページ操作だけにする" aria-label="操作">✋</button>
     </div>
     <div class="ink-group colors" role="group" aria-label="色">
       <button data-color="#1a1a2e" class="active" style="--c:#1a1a2e" aria-label="黒"></button>
       <button data-color="#d92b2b" style="--c:#d92b2b" aria-label="赤"></button>
       <button data-color="#1565d8" style="--c:#1565d8" aria-label="青"></button>
-      <button data-color="#0a8a4a" style="--c:#0a8a4a" aria-label="緑"></button>
-      <button data-color="#ffd400" style="--c:#ffd400" aria-label="黄色"></button>
-      <input id="inkColorCustom" type="color" value="#7b2d8b" aria-label="自由な色">
-    </div>
-    <label class="ink-width">太さ <input id="inkWidth" type="range" min="1" max="24" step="0.5" value="3"><span id="inkWidthLabel">3</span></label>
+      </div>
+    <label class="ink-width" aria-label="太さ"><input id="inkWidth" type="range" min="1" max="24" step="0.5" value="3"><span id="inkWidthLabel">3</span></label>
     <div class="ink-group">
       <button id="undoBtn" title="元に戻す">↩</button>
       <button id="redoBtn" title="やり直す">↪</button>
-      <button id="clearPageBtn" title="このページの書き込みを消す">ページ消去</button>
-      <button id="exportPdfBtn" title="書き込み入りのPDFを書き出す">PDF書き出し</button>
     </div>
     <span id="inkStatus">Apple Pencilだけで描けます。指と手のひらは描画に使われません。</span>
   </div>
@@ -134,6 +129,8 @@
     <button id="textSearchBtn">本文検索</button>
     <button id="bookmarkBtn" aria-pressed="false">☆ しおり</button>
     <button id="zoomResetBtn" title="等倍に戻す">等倍</button>
+    <button id="clearPageBtn" title="このページの書き込みを消す">ページ消去</button>
+    <button id="exportPdfBtn" title="書き込み入りのPDFを書き出す">PDF書き出し</button>
     <button id="readerSettingsBtn">表示設定</button>
   </header>
 

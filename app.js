@@ -1323,7 +1323,6 @@ function init(){
     if(settings.tool === "eraser" || settings.tool === "hand") settings.tool = "pen";
     saveSettings(); syncInkBar();
   });
-  $("#inkColorCustom").oninput = e => { settings.color = e.target.value; saveSettings(); syncInkBar(); };
   $("#inkWidth").oninput = e => { settings.inkWidth = Number(e.target.value); saveSettings(); syncInkBar(); };
   $("#undoBtn").onclick = () => applyHistory(reader.undoStack, reader.redoStack);
   $("#redoBtn").onclick = () => applyHistory(reader.redoStack, reader.undoStack);
