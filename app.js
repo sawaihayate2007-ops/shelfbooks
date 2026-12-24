@@ -28,10 +28,11 @@ function formatBytes(n){
 
 /* ---------------- settings ---------------- */
 const settings = Object.assign({
-  view:"shelf", sort:"recent", tool:"pen", color:"#1a1a2e", inkWidth:3,
+  view:"shelf", sort:"recent", tool:"pen", color:"#1e293b", inkWidth:3,
   inkInput:"pen-only", pressure:true, brightness:100, turn:"none", zoom:100,
 }, (()=>{try{return JSON.parse(localStorage.getItem("shelfbooks.settings")||"{}")}catch{return{}}})());
 if(settings.tool === "hand") settings.tool = "pen";
+settings.color = {"#1a1a2e":"#1e293b","#d92b2b":"#dc2626","#1565d8":"#2563eb"}[settings.color] || settings.color;
 function saveSettings(){ localStorage.setItem("shelfbooks.settings", JSON.stringify(settings)); }
 let folders = (()=>{try{return JSON.parse(localStorage.getItem("shelfbooks.folders")||"[]")}catch{return[]}})();
 function saveFolders(){ localStorage.setItem("shelfbooks.folders", JSON.stringify(folders)); }
@@ -693,7 +694,7 @@ async function goToPage(page, turnDir, fromHistory){
   if(next === reader.page){ updateReaderChrome(); return; }
   if(!fromHistory){
     reader.history = reader.history.slice(0, reader.historyIndex + 1);
-    reader.history.push(next);
+    if(reader.history[reader.history.length - 1] !== next) reader.history.push(next);
     reader.historyIndex = reader.history.length - 1;
   }
   const dir = turnDir || (next > reader.page ? "next" : "prev");
@@ -827,8 +828,8 @@ function pushUndo(page, before){
   syncUndoButtons();
 }
 function syncUndoButtons(){
-  $("#undoBtn").disabled = !reader.undoStack.length;
-  $("#redoBtn").disabled = !reader.redoStack.length;
+  $$(".undo-btn").forEach(b => b.disabled = !reader.undoStack.length);
+  $$(".redo-btn").forEach(b => b.disabled = !reader.redoStack.length);
 }
 async function applyHistory(from, to){
   const item = from.pop();
@@ -837,7 +838,6 @@ async function applyHistory(from, to){
   reader.strokes.set(item.page, [...(from === reader.undoStack ? item.before : item.after)]);
   flushStrokes(item.page);
   if(visiblePages().includes(item.page)) redrawPage(item.page);
-  else await goToPage(item.page);
   syncUndoButtons();
 }
 function normalizePressure(e){
@@ -1117,7 +1117,7 @@ function attachInkHandlers(ink, page){
   ink.addEventListener("pointerdown", e => {
     if(canDraw(e)){
       e.preventDefault();
-      $("#inkBar").classList.add("collapsed"); // 描き始めたらペンケースを畳む（数学アプリの実績）
+      collapseToolBar(); // 描き始めたら上部バーを畳み、浮遊ペンケースだけ残す（数学アプリの形）
       if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
       if(getSelection) getSelection().removeAllRanges();
       ink.setPointerCapture(e.pointerId);
@@ -1215,17 +1215,24 @@ function eraseAt(e, ink, page){
 
 /* ----- ink toolbar ----- */
 function syncZoomPill(){ const el = $("#zoomPillPct"); if(el) el.textContent = Math.round(settings.zoom) + "%"; }
+function collapseToolBar(){
+  $("#toolBar").hidden = true;
+  $("#toolHandle").hidden = false;
+  $("#inkBar").hidden = false;
+}
+function expandToolBar(){
+  $("#toolBar").hidden = false;
+  $("#toolHandle").hidden = true;
+  const bar = $("#inkBar");
+  bar.hidden = true;
+  bar.classList.remove("horizontal");
+  bar.style.left = bar.style.top = bar.style.right = bar.style.transform = "";
+  try{ localStorage.removeItem("shelfbooks-inkbar-pos"); localStorage.setItem("shelfbooks-inkbar-orient", "vertical"); }catch{}
+}
 function syncInkBar(){
-  $$("#inkBar [data-tool]").forEach(b => b.classList.toggle("active", b.dataset.tool === settings.tool));
-  $$("#inkBar [data-color]").forEach(b => b.classList.toggle("active", b.dataset.color === settings.color));
-  $("#inkWidth").value = settings.inkWidth;
-  $("#inkWidthLabel").textContent = settings.inkWidth;
-  $("#inkStatus").textContent =
-    settings.inkInput === "pen-only"
-      ? "Apple Pencilだけで描けます。指はページ送り、手のひらは無視します。"
-      : settings.inkInput === "pen-mouse"
-        ? "Apple Pencilとマウスで描けます。指はページ送り、手のひらは無視します。"
-        : "指でも描けます（手のひらの大きな接触は無視します）。";
+  $$("[data-tool]").forEach(b => b.classList.toggle("active", b.dataset.tool === settings.tool));
+  $$("[data-color]").forEach(b => b.classList.toggle("active", b.dataset.color === settings.color));
+  $$("[data-size]").forEach(b => b.classList.toggle("active", Number(b.dataset.size) === settings.inkWidth));
   syncUndoButtons();
 }
 
@@ -1548,7 +1555,8 @@ function init(){
   }
   $("#prevBtn").onclick = goPrev;
   $("#nextBtn").onclick = goNext;
-  let sliderTimer; $("#pageSlider").oninput = e => { const v = Number(e.target.value); $("#readerPageLabel").textContent = v + " / " + reader.book.pageCount + " ページ"; clearTimeout(sliderTimer); sliderTimer = setTimeout(() => goToPage(v), 180); };
+  $("#pageSlider").oninput = e => { const v = Number(e.target.value); $("#readerPageLabel").textContent = v + " / " + reader.book.pageCount + " ページ"; };
+  $("#pageSlider").onchange = e => goToPage(Number(e.target.value));
   $("#pageInput").onchange = e => goToPage(Number(e.target.value));
   $("#tocBtn").onclick = showTocPanel;
   $("#textSearchBtn").onclick = showSearchPanel;
@@ -1568,15 +1576,17 @@ function init(){
     updateReaderChrome();
   };
   // ink bar
-  $$("#inkBar [data-tool]").forEach(b => b.onclick = () => { settings.tool = b.dataset.tool; saveSettings(); syncInkBar(); });
-  $$("#inkBar [data-color]").forEach(b => b.onclick = () => {
+  $$("[data-tool]").forEach(b => b.onclick = () => { settings.tool = b.dataset.tool; saveSettings(); syncInkBar(); });
+  $$("[data-color]").forEach(b => b.onclick = () => {
     settings.color = b.dataset.color;
     if(settings.tool === "eraser") settings.tool = "pen";
     saveSettings(); syncInkBar();
   });
-  $("#inkWidth").oninput = e => { settings.inkWidth = Number(e.target.value); saveSettings(); syncInkBar(); };
-  $("#undoBtn").onclick = () => applyHistory(reader.undoStack, reader.redoStack);
-  $("#redoBtn").onclick = () => applyHistory(reader.redoStack, reader.undoStack);
+  $$("[data-size]").forEach(b => b.onclick = () => { settings.inkWidth = Number(b.dataset.size); saveSettings(); syncInkBar(); });
+  $$(".undo-btn").forEach(b => b.onclick = () => applyHistory(reader.undoStack, reader.redoStack));
+  $$(".redo-btn").forEach(b => b.onclick = () => applyHistory(reader.redoStack, reader.undoStack));
+  $("#toolCollapseBtn").onclick = collapseToolBar;
+  $("#toolHandle").onclick = expandToolBar;
   $("#clearPageBtn").onclick = async () => {
     for(const page of visiblePages()){
       const strokes = await loadStrokes(page);
@@ -1617,7 +1627,7 @@ function init(){
     });
     handle.addEventListener("pointercancel", () => { drag = null; });
     handle.addEventListener("pointerup", () => {
-      if(drag && !drag.moved) bar.classList.toggle("collapsed");
+      
       if(drag && drag.moved){
         try{ localStorage.setItem("shelfbooks-inkbar-pos", JSON.stringify({left: bar.style.left, top: bar.style.top})); }catch{}
       }

@@ -9,10 +9,10 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.svg">
-<link rel="stylesheet" href="styles.css?v=20261224z2">
+<link rel="stylesheet" href="styles.css?v=20261224z3">
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js" defer></script>
-<script src="app.js?v=20261224z2" defer></script>
+<script src="app.js?v=20261224z3" defer></script>
 <style>
 /* 旧キャッシュのCSSが残ってもペンケースだけは右端縦置きにする */
 #inkBar{position:absolute;right:66px;top:50%;transform:translateY(-50%);flex-direction:column;max-width:none}
@@ -25,7 +25,7 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><div><h1>ShelfBooks</h1><p>本棚PDF・コミックビューア <span class="app-version">v29</span></p></div></div>
+  <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><div><h1>ShelfBooks</h1><p>本棚PDF・コミックビューア <span class="app-version">v30</span></p></div></div>
   <div class="top-actions">
     <label class="search"><span aria-hidden="true">⌕</span><input id="searchInput" type="search" placeholder="書籍名を検索" autocomplete="off"></label>
     <select id="sortSelect" aria-label="並び替え">
@@ -96,25 +96,44 @@
     <button class="edge-turn right" id="edgeRight" aria-label="右のページ送りボタン">›</button>
   </div>
 
-  <div id="inkBar" aria-label="書き込みツール">
-    <button id="inkOrient" title="縦⇄横を切り替える" aria-label="ペンケースの向きを切り替える">⇄</button>
-    <button id="inkHandle" title="ペンケースを開く／畳む（ドラッグで移動）" aria-label="ペンケースを開く／畳む">✎</button>
-    <div class="ink-group" role="group" aria-label="道具">
-      <button data-tool="pen" class="active" title="ペン（Apple Pencilだけで描けます）" aria-label="ペン">✎</button>
-      <button data-tool="highlighter" title="蛍光ペン" aria-label="蛍光ペン">▬</button>
-      <button data-tool="eraser" title="触れた線を消す" aria-label="消しゴム">⌫</button>
+  <div id="toolBar" aria-label="書き込み道具バー">
+    <div class="tb-group" role="group" aria-label="道具">
+      <button data-tool="pen" class="tb-tool pen active">✎ ペン</button>
+      <button data-tool="highlighter" class="tb-tool highlighter">▬ 蛍光</button>
+      <button data-tool="eraser" class="tb-tool eraser">⌫ 消しゴム</button>
     </div>
-    <div class="ink-group colors" role="group" aria-label="色">
-      <button data-color="#1a1a2e" class="active" style="--c:#1a1a2e" aria-label="黒"></button>
-      <button data-color="#d92b2b" style="--c:#d92b2b" aria-label="赤"></button>
-      <button data-color="#1565d8" style="--c:#1565d8" aria-label="青"></button>
-      </div>
-    <label class="ink-width" aria-label="太さ"><input id="inkWidth" type="range" min="1" max="24" step="0.5" value="3"><span id="inkWidthLabel">3</span></label>
-    <div class="ink-group">
-      <button id="undoBtn" title="元に戻す">↩</button>
-      <button id="redoBtn" title="やり直す">↪</button>
+    <div class="tb-group tb-box" role="group" aria-label="色">
+      <button data-color="#1e293b" class="tb-color active" style="--c:#1e293b" aria-label="黒"></button>
+      <button data-color="#dc2626" class="tb-color" style="--c:#dc2626" aria-label="赤"></button>
+      <button data-color="#2563eb" class="tb-color" style="--c:#2563eb" aria-label="青"></button>
     </div>
-    <span id="inkStatus">Apple Pencilだけで描けます。指と手のひらは描画に使われません。</span>
+    <div class="tb-group tb-box" role="group" aria-label="太さ">
+      <button data-size="1.5" class="tb-size"><i style="width:4px;height:4px"></i>極細</button>
+      <button data-size="3" class="tb-size active"><i style="width:6px;height:6px"></i>細</button>
+      <button data-size="5" class="tb-size"><i style="width:8px;height:8px"></i>中</button>
+      <button data-size="8" class="tb-size"><i style="width:10px;height:10px"></i>太</button>
+    </div>
+    <span class="tb-spacer"></span>
+    <button id="toolCollapseBtn" title="ツールバーを畳む" aria-label="ツールバーを畳む">∧</button>
+  </div>
+  <button id="toolHandle" hidden>∨ ツールバー</button>
+
+  <div id="inkBar" aria-label="ペンケース" hidden>
+    <span class="pc-grip-row"><button id="inkHandle" class="pc-grip" title="ドラッグで移動" aria-label="ペンケースを移動">⠿</button><button id="inkOrient" class="pc-orient" title="縦⇄横を切り替える" aria-label="ペンケースの向きを切り替える">⇄</button></span>
+    <button data-tool="pen" class="pc-tool pen active" title="ペン" aria-label="ペン">✎</button>
+    <button data-tool="highlighter" class="pc-tool highlighter" title="蛍光ペン" aria-label="蛍光ペン">▬</button>
+    <button data-tool="eraser" class="pc-tool eraser" title="消しゴム" aria-label="消しゴム">⌫</button>
+    <button class="pc-tool undo-btn" title="元に戻す" aria-label="元に戻す">↩</button>
+    <button class="pc-tool redo-btn" title="やり直す" aria-label="やり直す">↪</button>
+    <span class="pc-divider"></span>
+    <button data-color="#1e293b" class="pc-color active" style="--c:#1e293b" aria-label="黒"></button>
+    <button data-color="#dc2626" class="pc-color" style="--c:#dc2626" aria-label="赤"></button>
+    <button data-color="#2563eb" class="pc-color" style="--c:#2563eb" aria-label="青"></button>
+    <span class="pc-divider"></span>
+    <button data-size="1.5" class="pc-size" aria-label="極細"><i style="width:4px;height:4px"></i></button>
+    <button data-size="3" class="pc-size active" aria-label="細"><i style="width:6px;height:6px"></i></button>
+    <button data-size="5" class="pc-size" aria-label="中"><i style="width:8px;height:8px"></i></button>
+    <button data-size="8" class="pc-size" aria-label="太"><i style="width:10px;height:10px"></i></button>
   </div>
 
   <div id="zoomPill" aria-label="拡大率">
@@ -126,6 +145,7 @@
     <button id="closeReaderBtn">← 本棚</button>
     <button id="histBackBtn" title="1つ前の状態に戻る" aria-label="戻る">↩</button>
     <button id="histFwdBtn" title="進む" aria-label="進む">↪</button>
+    <span class="undo-box"><button class="undo-btn" title="書き込みを元に戻す" aria-label="書き込みを元に戻す">↩</button><button class="redo-btn" title="書き込みをやり直す" aria-label="書き込みをやり直す">↪</button></span>
     <div class="reader-title"><strong id="readerTitle"></strong><span id="readerPageLabel"></span></div>
     <span id="timerBox"><span id="timerLabel">25:00</span><button id="timerToggleBtn" title="タイマー開始／ストップ">▶</button><button id="timerResetBtn" title="タイマーをリセット">↺</button><button id="timerSetBtn" title="タイマーの分数を決める">25分</button></span>
     <button id="tocBtn">目次・しおり</button>
@@ -138,7 +158,7 @@
       <button id="exportPdfBtn" title="書き込み入りのPDFを書き出す">PDF書き出し</button>
       <button id="readerSettingsBtn">表示設定</button>
     </span></span>
-    <span class="app-version" title="ShelfBooksのバージョン">v29</span>
+    <span class="app-version" title="ShelfBooksのバージョン">v30</span>
   </header>
 
   <footer id="readerFooter" class="reader-chrome">
