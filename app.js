@@ -31,6 +31,7 @@ const settings = Object.assign({
   view:"shelf", sort:"recent", tool:"pen", color:"#1a1a2e", inkWidth:3,
   inkInput:"pen-only", pressure:true, brightness:100, turn:"none", zoom:100,
 }, (()=>{try{return JSON.parse(localStorage.getItem("shelfbooks.settings")||"{}")}catch{return{}}})());
+if(settings.tool === "hand") settings.tool = "pen";
 function saveSettings(){ localStorage.setItem("shelfbooks.settings", JSON.stringify(settings)); }
 let folders = (()=>{try{return JSON.parse(localStorage.getItem("shelfbooks.folders")||"[]")}catch{return[]}})();
 function saveFolders(){ localStorage.setItem("shelfbooks.folders", JSON.stringify(folders)); }
@@ -712,7 +713,6 @@ function turnFromSide(side){ // side: "left" | "right"
 
 /* ----- ink: Apple Pencil only by default ----- */
 function canDraw(e){
-  if(settings.tool === "hand") return false;
   if(e.pointerType === "pen") return true;
   if(settings.inkInput === "pen-mouse" && e.pointerType === "mouse") return true;
   if(settings.inkInput === "all") return e.pointerType !== "touch" || !isPalm(e);
@@ -1571,7 +1571,7 @@ function init(){
   $$("#inkBar [data-tool]").forEach(b => b.onclick = () => { settings.tool = b.dataset.tool; saveSettings(); syncInkBar(); });
   $$("#inkBar [data-color]").forEach(b => b.onclick = () => {
     settings.color = b.dataset.color;
-    if(settings.tool === "eraser" || settings.tool === "hand") settings.tool = "pen";
+    if(settings.tool === "eraser") settings.tool = "pen";
     saveSettings(); syncInkBar();
   });
   $("#inkWidth").oninput = e => { settings.inkWidth = Number(e.target.value); saveSettings(); syncInkBar(); };
