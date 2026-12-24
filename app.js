@@ -695,6 +695,7 @@ function updateReaderChrome(){
   btn.textContent = marked ? "★ しおり" : "☆ しおり";
   btn.setAttribute("aria-pressed", marked);
   $("#pinBtn").textContent = book.pinPage ? `📌${book.pinPage}` : "📌";
+  $("#pinSetBtn").textContent = book.pinPage ? "ピン留めを解除" : "今のページをピン留め";
   $("#brightnessVeil").style.opacity = String((100 - settings.brightness) / 100 * .75);
 }
 async function goToPage(page, turnDir, fromHistory){
@@ -1285,6 +1286,9 @@ async function showTocPanel(){
       }
     }catch{}
   }
+  const pinHtml = `<h3>ピン留め</h3>` + (book.pinPage
+    ? `<div class="panel-list"><button data-goto="${book.pinPage}"><span>📌 ${book.pinPage}ページ</span><span>›</span></button><button data-clear-pin="1"><span>ピン留めを解除</span><span>✕</span></button></div>`
+    : `<p style="color:var(--muted)">まだピン留めがありません。📌ボタンの長押しで付けられます。</p>`);
   const marks = [...(book.bookmarks || [])].sort((a, b) => a.page - b.page);
   const markHtml = `<h3>しおり</h3>` + (marks.length
     ? `<div class="panel-list">` + marks.map(bm =>
@@ -1297,10 +1301,12 @@ async function showTocPanel(){
   const inkHtml = `<h3>書き込みのあるページ</h3>` + (inkPages.length
     ? `<div class="panel-list">` + inkPages.map(p => `<button data-goto="${p}"><span>${p}ページ</span><span>›</span></button>`).join("") + `</div>`
     : `<p style="color:var(--muted)">まだ書き込みがありません。</p>`);
-  openPanel("目次・しおり", tocHtml + markHtml + inkHtml);
+  openPanel("目次・しおり", tocHtml + pinHtml + markHtml + inkHtml);
   $$("#panelBody [data-goto]").forEach(btn => btn.onclick = () => {
     if(btn.dataset.goto){ $("#readerPanel").hidden = true; goToPage(Number(btn.dataset.goto)); }
   });
+  const clearBtn = $("#panelBody [data-clear-pin]");
+  if(clearBtn) clearBtn.onclick = async () => { await clearPin(); showTocPanel(); };
 }
 let thumbSeq = 0;
 async function showThumbPanel(){
@@ -1328,6 +1334,14 @@ async function setPin(){
   await dbPut("books", book);
   updateReaderChrome();
   toast(`${reader.page}ページをピン留めしました`);
+}
+async function clearPin(){
+  const book = reader.book; if(!book || !book.pinPage) return;
+  delete book.pinPage;
+  reader.pinReturn = null;
+  await dbPut("books", book);
+  updateReaderChrome();
+  toast("ピン留めを解除しました");
 }
 function showSearchPanel(){
   openPanel("本文検索", `
@@ -1604,10 +1618,10 @@ function init(){
   $("#pageInput").onchange = e => goToPage(Number(e.target.value));
   $("#tocBtn").onclick = showTocPanel;
   $("#thumbBtn").onclick = showThumbPanel;
-  $("#pinSetBtn").onclick = setPin;
+  $("#pinSetBtn").onclick = () => { const book = reader.book; if(book && book.pinPage) clearPin(); else setPin(); };
   (() => {
     const btn = $("#pinBtn"); let timer = null, long = false;
-    btn.addEventListener("pointerdown", () => { long = false; timer = setTimeout(() => { long = true; setPin(); }, 600); });
+    btn.addEventListener("pointerdown", () => { long = false; timer = setTimeout(() => { long = true; const book = reader.book; if(book && book.pinPage && visiblePages().includes(book.pinPage)) clearPin(); else setPin(); }, 600); });
     btn.addEventListener("pointerup", () => clearTimeout(timer));
     btn.addEventListener("pointercancel", () => clearTimeout(timer));
     btn.onclick = () => {
