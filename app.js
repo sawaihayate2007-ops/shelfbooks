@@ -1763,7 +1763,11 @@ document.addEventListener("DOMContentLoaded", init);
     /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/,
   ];
   const allowed = origin => ALLOWED_PARENT_ORIGINS.some(re => re.test(origin));
-  let parentOrigin = null; // 最初に許可された要求元のオリジン。返信はここへだけ送る
+  // 例外（2026-12-24本人承認）: 共有先スペースでは枠の制限で親の素性が見えず
+  // event.originが"null"（不透明オリジン）になる。その場合だけ、部品の名前・位置・役割を
+  // targetOrigin "*"で返す。本人のデータは含めない。素性が見える不許可オリジンには返さない。
+  const opaque = origin => origin === "null" || origin === "";
+  let parentTarget = null; // 返信先。許可オリジンならその文字列、不透明オリジンなら"*"
   const appInfo = () => ({
     name: "ShelfBooks",
     version: (document.querySelector(".app-version")?.textContent || "").trim(),
@@ -1804,22 +1808,32 @@ document.addEventListener("DOMContentLoaded", init);
     return out;
   };
   const send = requestId => {
-    if(!parentOrigin) return;
+    if(!parentTarget) return;
     window.parent.postMessage({
       type: "mockup-lite:components", protocol: 1, requestId: requestId ?? null,
       app: appInfo(), viewport: {width: innerWidth, height: innerHeight}, components: collect(),
-    }, parentOrigin);
+    }, parentTarget);
   };
   addEventListener("message", e => {
     const d = e.data;
     if(!d || d.type !== "mockup-lite:request-components" || d.protocol !== 1) return;
-    if(!allowed(e.origin)) return;
-    parentOrigin = e.origin;
+    if(allowed(e.origin)) parentTarget = e.origin;
+    else if(opaque(e.origin)) parentTarget = "*"; // 例外形: 名前・位置・役割だけ
+    else return;
     send(typeof d.requestId === "string" ? d.requestId : null);
   });
+  // 連携口があることの通知。親の素性が見えない環境でも届くよう"*"で送り、
+  // 親のリスナー登録前に取りこぼされないよう読み込み完了時にも送り直す。
+  const sendReady = () => window.parent.postMessage({
+    type: "mockup-lite:ready", protocol: 1,
+    app: {name: "ShelfBooks", version: appInfo().version},
+  }, "*");
+  sendReady();
+  document.addEventListener("DOMContentLoaded", sendReady);
+  addEventListener("load", sendReady);
   // 画面が変わったら一覧を送り直す（要求を受けた後だけ）
   let timer = null;
-  const resend = () => { if(!parentOrigin) return; clearTimeout(timer); timer = setTimeout(() => send(null), 500); };
+  const resend = () => { if(!parentTarget) return; clearTimeout(timer); timer = setTimeout(() => send(null), 500); };
   addEventListener("resize", resend);
   new MutationObserver(resend).observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "class"]});
 })();
