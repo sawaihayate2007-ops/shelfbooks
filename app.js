@@ -1759,6 +1759,7 @@ document.addEventListener("DOMContentLoaded", init);
   // 応答する親オリジンの許可リスト（正規表現）。公開版ではこのブロックごと削除する。
   const ALLOWED_PARENT_ORIGINS = [
     /^https:\/\/([a-z0-9-]+\.)*muse\.ai$/,
+    /^hatch-spaces:\/\/[a-z0-9-]+\.metaaivm\.com$/, // 実機のmockup-liteスペース
     /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/,
   ];
   const allowed = origin => ALLOWED_PARENT_ORIGINS.some(re => re.test(origin));
