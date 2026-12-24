@@ -1029,6 +1029,7 @@ function eraseAt(e, ink, page){
 }
 
 /* ----- ink toolbar ----- */
+function syncZoomPill(){ const el = $("#zoomPillPct"); if(el) el.textContent = Math.round(settings.zoom) + "%"; }
 function syncInkBar(){
   $$("#inkBar [data-tool]").forEach(b => b.classList.toggle("active", b.dataset.tool === settings.tool));
   $$("#inkBar [data-color]").forEach(b => b.classList.toggle("active", b.dataset.color === settings.color));
@@ -1336,7 +1337,11 @@ function init(){
     }
   };
   $("#exportPdfBtn").onclick = exportAnnotatedPdf;
-  $("#zoomResetBtn").onclick = () => { settings.zoom = 100; saveSettings(); renderSpread(); };
+  const applyZoom = z => { settings.zoom = clamp(Math.round(z), 100, 500); saveSettings(); renderSpread(); syncZoomPill(); };
+  $("#zoomResetBtn").onclick = () => applyZoom(100);
+  $("#zoomInBtn").onclick = () => applyZoom(settings.zoom * 1.25);
+  $("#zoomOutBtn").onclick = () => applyZoom(settings.zoom / 1.25);
+  $("#zoomPillPct").onclick = () => applyZoom(100);
   // ペンケース: ハンドルのタップで開閉、ドラッグで移動
   (() => {
     const bar = $("#inkBar"), handle = $("#inkHandle");
@@ -1359,8 +1364,24 @@ function init(){
     });
     handle.addEventListener("pointerup", () => {
       if(drag && !drag.moved) bar.classList.toggle("collapsed");
+      if(drag && drag.moved){
+        try{ localStorage.setItem("shelfbooks-inkbar-pos", JSON.stringify({left: bar.style.left, top: bar.style.top})); }catch{}
+      }
       drag = null;
     });
+    try{
+      if(localStorage.getItem("shelfbooks-inkbar-orient") === "horizontal") bar.classList.add("horizontal");
+      const pos = JSON.parse(localStorage.getItem("shelfbooks-inkbar-pos") || "null");
+      if(pos && pos.left){ bar.style.left = pos.left; bar.style.top = pos.top; bar.style.right = "auto"; bar.style.transform = "none"; }
+    }catch{}
+    $("#inkOrient").onclick = () => {
+      const horiz = bar.classList.toggle("horizontal");
+      bar.style.left = bar.style.top = bar.style.right = bar.style.transform = "";
+      try{
+        localStorage.setItem("shelfbooks-inkbar-orient", horiz ? "horizontal" : "vertical");
+        localStorage.removeItem("shelfbooks-inkbar-pos");
+      }catch{}
+    };
   })();
   // keyboard: 矢印は開き方向に合わせる（右開きでは ← が次へ）
   addEventListener("keydown", e => {

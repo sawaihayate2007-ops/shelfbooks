@@ -9,14 +9,18 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.svg">
-<link rel="stylesheet" href="styles.css?v=20261224c">
+<link rel="stylesheet" href="styles.css?v=20261224d">
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js" defer></script>
-<script src="app.js?v=20261224c" defer></script>
+<script src="app.js?v=20261224d" defer></script>
 <style>
 /* 旧キャッシュのCSSが残ってもペンケースだけは右端縦置きにする */
 #inkBar{position:absolute!important;right:66px!important;left:auto!important;bottom:auto!important;top:50%!important;transform:translateY(-50%)!important;flex-direction:column!important;max-width:none!important}
 #inkBar.collapsed>*:not(#inkHandle){display:none!important}
+#inkBar.horizontal{flex-direction:row!important;top:auto!important;bottom:84px!important;right:50%!important;transform:translateX(50%)!important;max-width:calc(100vw - 24px)!important;overflow-x:auto}
+#zoomPill{position:absolute;left:14px;bottom:84px;z-index:11;display:flex;align-items:center;gap:.15rem;background:rgba(20,24,40,.82);color:#fff;border-radius:999px;padding:.25rem .4rem}
+#zoomPill button{background:none;border:0;color:#fff;font-size:1rem;padding:.25rem .55rem;cursor:pointer}
+#zoomPillPct{min-width:3.4em;text-align:center;font-size:.85rem}
 </style>
 </head>
 <body>
@@ -92,6 +96,7 @@
   </div>
 
   <div id="inkBar" aria-label="書き込みツール">
+    <button id="inkOrient" title="縦⇄横を切り替える" aria-label="ペンケースの向きを切り替える">⇄</button>
     <button id="inkHandle" title="ペンケースを開く／畳む（ドラッグで移動）" aria-label="ペンケースを開く／畳む">✎</button>
     <div class="ink-group" role="group" aria-label="道具">
       <button data-tool="pen" class="active" title="ペン（Apple Pencilだけで描けます）">✎ ペン</button>
@@ -117,6 +122,11 @@
     <span id="inkStatus">Apple Pencilだけで描けます。指と手のひらは描画に使われません。</span>
   </div>
 
+  <div id="zoomPill" aria-label="拡大率">
+    <button id="zoomOutBtn" aria-label="縮小">−</button>
+    <button id="zoomPillPct" title="100%表示にリセット">100%</button>
+    <button id="zoomInBtn" aria-label="拡大">＋</button>
+  </div>
   <header id="readerBar" class="reader-chrome">
     <button id="closeReaderBtn">← 本棚</button>
     <div class="reader-title"><strong id="readerTitle"></strong><span id="readerPageLabel"></span></div>
@@ -152,7 +162,7 @@
       <select id="setTurn"><option value="none">なし（最速）</option><option value="slide">スライド</option><option value="curl">カール風</option></select>
     </label>
     <label>明るさ <input id="setBrightness" type="range" min="45" max="100" value="100"></label>
-    <label>拡大率 <input id="setZoom" type="range" min="100" max="400" step="10" value="100"></label>
+    <label>拡大率 <input id="setZoom" type="range" min="100" max="500" step="10" value="100"></label>
     <label>描ける入力
       <select id="setInkInput"><option value="pen-only">Apple Pencilだけ（推奨）</option><option value="pen-mouse">Apple Pencilとマウス</option><option value="all">指でも描く</option></select>
     </label>
