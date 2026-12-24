@@ -628,11 +628,11 @@ function updateReaderChrome(){
   // 端ボタン: 右開きでは左が「次へ」、右が「前へ」
   const left = $("#edgeLeft"), right = $("#edgeRight");
   if(isRtl()){
-    left.textContent = "‹ 次へ"; left.setAttribute("aria-label", "次のページへ");
-    right.textContent = "前へ ›"; right.setAttribute("aria-label", "前のページへ");
+    left.textContent = "‹"; left.setAttribute("aria-label", "次のページへ");
+    right.textContent = "›"; right.setAttribute("aria-label", "前のページへ");
   }else{
-    left.textContent = "‹ 前へ"; left.setAttribute("aria-label", "前のページへ");
-    right.textContent = "次へ ›"; right.setAttribute("aria-label", "次のページへ");
+    left.textContent = "‹"; left.setAttribute("aria-label", "前のページへ");
+    right.textContent = "›"; right.setAttribute("aria-label", "次のページへ");
   }
   $("#readerFooter").style.flexDirection = isRtl() ? "row-reverse" : "row";
   const marked = (book.bookmarks || []).some(bm => pages.includes(bm.page));
@@ -1341,6 +1341,16 @@ function openEdit(bookId){
 /* ---------------- events ---------------- */
 function init(){
   $("#sortSelect").value = settings.sort;
+  $("#updateBtn").onclick = async () => {
+    const btn = $("#updateBtn"); btn.disabled = true; btn.textContent = "更新中…";
+    try{
+      if("serviceWorker" in navigator){
+        const reg = await navigator.serviceWorker.getRegistration();
+        if(reg) await reg.update();
+      }
+    }catch{}
+    location.reload();
+  };
   $("#importBtn").onclick = () => $("#fileInput").click();
   $("#emptyImportBtn").onclick = () => $("#fileInput").click();
   $("#demoBtn").onclick = addDemoBook;
