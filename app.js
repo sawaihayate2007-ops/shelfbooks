@@ -984,6 +984,7 @@ function attachStageGestures(){
   // iOS Safari: ページ自体のピンチ拡大を止め、アプリの拡大に振り替える
   let touchPan = null, touchMid = null;
   stage.addEventListener("touchstart", e => {
+    if(e.target.closest("button")){ touchPan = null; return; }
     if(e.touches.length === 1 && view.scale > 1 && !reader.penActive){
       const t = e.touches[0];
       touchPan = {x:t.clientX, y:t.clientY, tx:view.tx, ty:view.ty};
@@ -1400,8 +1401,11 @@ function init(){
   // reader chrome
   attachStageGestures();
   $("#closeReaderBtn").onclick = () => closeReader();
-  $("#edgeLeft").onclick = () => turnFromSide("left");
-  $("#edgeRight").onclick = () => turnFromSide("right");
+  for(const [id, side] of [["#edgeLeft","left"],["#edgeRight","right"]]){
+    const b = $(id);
+    b.addEventListener("pointerup", e => { e.preventDefault(); turnFromSide(side); });
+    b.onclick = e => e.preventDefault();
+  }
   $("#prevBtn").onclick = goPrev;
   $("#nextBtn").onclick = goNext;
   let sliderTimer; $("#pageSlider").oninput = e => { const v = Number(e.target.value); $("#readerPageLabel").textContent = v + " / " + reader.book.pageCount + " ページ"; clearTimeout(sliderTimer); sliderTimer = setTimeout(() => goToPage(v), 180); };
