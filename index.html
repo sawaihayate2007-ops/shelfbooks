@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2b1d12">
+<meta name="description" content="ShelfBooks — ブラウザで動く本棚型PDF・コミックビューア。ファイルは端末内だけに保存されます。">
+<title>ShelfBooks — 本棚PDFビューア</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="styles.css">
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><div><h1>ShelfBooks</h1><p>本棚PDF・コミックビューア</p></div></div>
+  <div class="top-actions">
+    <label class="search"><span aria-hidden="true">⌕</span><input id="searchInput" type="search" placeholder="書籍名を検索" autocomplete="off"></label>
+    <select id="sortSelect" aria-label="並び替え">
+      <option value="recent">最近読んだ順</option>
+      <option value="added">追加した順</option>
+      <option value="title">タイトル順</option>
+      <option value="progress">進み具合順</option>
+    </select>
+    <div class="segmented" role="group" aria-label="表示形式">
+      <button data-view="shelf" class="active" title="ビジュアル本棚">本棚</button>
+      <button data-view="spine" title="背表紙表示">背表紙</button>
+      <button data-view="list" title="リスト表示">リスト</button>
+    </div>
+    <button id="addFolderBtn" class="ghost">＋ フォルダ</button>
+    <button id="importBtn" class="primary">＋ 本を追加</button>
+    <input id="fileInput" type="file" multiple hidden accept=".pdf,.zip,.cbz,application/pdf,application/zip,image/*">
+  </div>
+</header>
+
+<div class="layout">
+  <nav class="sidebar" aria-label="本棚の絞り込み">
+    <button data-filter="all" class="active">すべての本 <span id="countAll"></span></button>
+    <button data-filter="unread">未読 <span id="countUnread"></span></button>
+    <button data-filter="reading">読書中・履歴 <span id="countReading"></span></button>
+    <button data-filter="bookmarked">しおり付き <span id="countBookmarked"></span></button>
+    <h2>フォルダ</h2>
+    <div id="folderList"></div>
+    <p class="storage" id="storageInfo"></p>
+    <p class="privacy">本のファイルはこの端末のブラウザ内だけに保存され、サーバーへ送信されません。</p>
+  </nav>
+
+  <main id="shelfMain">
+    <div id="dropHint">PDF / ZIP / CBZ / 画像をここへドロップしても追加できます</div>
+    <section id="bookGrid" class="book-grid view-shelf" aria-live="polite"></section>
+    <section id="emptyState" class="empty" hidden>
+      <div class="empty-shelf" aria-hidden="true"><span></span><span></span><span></span></div>
+      <h2>本棚はまだ空です</h2>
+      <p>PDF、ZIP・CBZ形式のコミック、画像を追加すると、表紙付きで本棚に並びます。複数画像をまとめて選ぶと1冊になります。</p>
+      <div><button id="emptyImportBtn" class="primary">本を追加する</button> <button id="demoBtn" class="ghost dark">サンプル本で試す</button></div>
+    </section>
+  </main>
+</div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<dialog id="editDialog">
+  <form method="dialog" id="editForm">
+    <h2>本の設定</h2>
+    <label>タイトル<input id="editTitle" required></label>
+    <label>フォルダ<select id="editFolder"></select></label>
+    <label>状態<select id="editState"><option value="unread">未読</option><option value="reading">読書中</option><option value="done">既読</option></select></label>
+    <label>開き方向<select id="editDirection"><option value="rtl">右開き（マンガ・縦書き）</option><option value="ltr">左開き（横書き）</option></select></label>
+    <div class="dialog-actions">
+      <button type="button" id="deleteBookBtn" class="danger">削除</button>
+      <span></span>
+      <button value="cancel" formnovalidate>キャンセル</button>
+      <button id="saveEditBtn" value="save" class="primary">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<section id="reader" hidden aria-label="ビューア">
+  <div id="readerStage">
+    <div id="spread"></div>
+    <div id="brightnessVeil"></div>
+    <button class="edge-turn left" id="edgeLeft" aria-label="左のページ送りボタン">‹</button>
+    <button class="edge-turn right" id="edgeRight" aria-label="右のページ送りボタン">›</button>
+  </div>
+
+  <div id="inkBar" aria-label="書き込みツール">
+    <div class="ink-group" role="group" aria-label="道具">
+      <button data-tool="pen" class="active" title="ペン（Apple Pencilだけで描けます）">✎ ペン</button>
+      <button data-tool="highlighter" title="蛍光ペン">▬ 蛍光</button>
+      <button data-tool="eraser" title="触れた線を消す">⌫ 消しゴム</button>
+      <button data-tool="hand" title="ペンでも描かず、ページ操作だけにする">✋ 操作</button>
+    </div>
+    <div class="ink-group colors" role="group" aria-label="色">
+      <button data-color="#1a1a2e" class="active" style="--c:#1a1a2e" aria-label="黒"></button>
+      <button data-color="#d92b2b" style="--c:#d92b2b" aria-label="赤"></button>
+      <button data-color="#1565d8" style="--c:#1565d8" aria-label="青"></button>
+      <button data-color="#0a8a4a" style="--c:#0a8a4a" aria-label="緑"></button>
+      <button data-color="#ffd400" style="--c:#ffd400" aria-label="黄色"></button>
+      <input id="inkColorCustom" type="color" value="#7b2d8b" aria-label="自由な色">
+    </div>
+    <label class="ink-width">太さ <input id="inkWidth" type="range" min="1" max="24" step="0.5" value="3"><span id="inkWidthLabel">3</span></label>
+    <div class="ink-group">
+      <button id="undoBtn" title="元に戻す">↩</button>
+      <button id="redoBtn" title="やり直す">↪</button>
+      <button id="clearPageBtn" title="このページの書き込みを消す">ページ消去</button>
+      <button id="exportPdfBtn" title="書き込み入りのPDFを書き出す">PDF書き出し</button>
+    </div>
+    <span id="inkStatus">Apple Pencilだけで描けます。指と手のひらは描画に使われません。</span>
+  </div>
+
+  <header id="readerBar" class="reader-chrome">
+    <button id="closeReaderBtn">← 本棚</button>
+    <div class="reader-title"><strong id="readerTitle"></strong><span id="readerPageLabel"></span></div>
+    <button id="tocBtn">目次・しおり</button>
+    <button id="textSearchBtn">本文検索</button>
+    <button id="bookmarkBtn" aria-pressed="false">☆ しおり</button>
+    <button id="readerSettingsBtn">表示設定</button>
+  </header>
+
+  <footer id="readerFooter" class="reader-chrome">
+    <button id="prevBtn">‹ 前へ</button>
+    <input id="pageSlider" type="range" min="1" max="1" value="1" aria-label="ページ">
+    <label class="page-jump"><input id="pageInput" type="number" min="1" value="1"> / <span id="pageTotal">1</span></label>
+    <button id="nextBtn">次へ ›</button>
+  </footer>
+
+  <aside id="readerPanel" hidden>
+    <div class="panel-head"><h2 id="panelTitle">目次・しおり</h2><button id="closePanelBtn" aria-label="閉じる">✕</button></div>
+    <div id="panelBody"></div>
+  </aside>
+</section>
+
+<template id="settingsTemplate">
+  <div class="settings">
+    <label>開き方向
+      <select id="setDirection"><option value="rtl">右開き</option><option value="ltr">左開き</option></select>
+    </label>
+    <label>ページ表示
+      <select id="setSpread"><option value="auto">自動（横向きで見開き）</option><option value="single">1ページ</option><option value="spread">見開き2ページ</option></select>
+    </label>
+    <label>ページめくり
+      <select id="setTurn"><option value="none">なし（最速）</option><option value="slide">スライド</option><option value="curl">カール風</option></select>
+    </label>
+    <label>明るさ <input id="setBrightness" type="range" min="45" max="100" value="100"></label>
+    <label>拡大率 <input id="setZoom" type="range" min="100" max="300" step="10" value="100"></label>
+    <label>描ける入力
+      <select id="setInkInput"><option value="pen-only">Apple Pencilだけ（推奨）</option><option value="pen-mouse">Apple Pencilとマウス</option><option value="all">指でも描く</option></select>
+    </label>
+    <label class="check"><input id="setPressure" type="checkbox" checked> 筆圧で太さを変える</label>
+    <p class="hint">ペンをページに下ろせば、そのまま描けます。モード切替は要りません。指のスワイプ、画面端のボタン（ペンでも押せます）、矢印キーでページを送れます。手のひらの接触は無視します。</p>
+  </div>
+</template>
+
+<noscript>ShelfBooksを使うにはJavaScriptを有効にしてください。</noscript>
+</body>
+</html>
