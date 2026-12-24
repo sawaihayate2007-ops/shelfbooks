@@ -66,9 +66,10 @@ const dbDelete = (store, key) => idb(store, "readwrite", s => s.delete(key));
 let pdfjsPromise = null;
 function loadPdfJs(){
   if(!pdfjsPromise){
-    const root = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/";
-    pdfjsPromise = import(root + "build/pdf.min.mjs").then(lib => {
-      lib.GlobalWorkerOptions.workerSrc = root + "build/pdf.worker.min.mjs";
+    // PDF.js本体とworkerは同一オリジンに同梱する。
+    // CDNのworkerは別オリジンでWorkerが起動できず、iOS Safariで表示が壊れるため。
+    pdfjsPromise = import("./vendor/pdf.min.mjs").then(lib => {
+      lib.GlobalWorkerOptions.workerSrc = new URL("./vendor/pdf.worker.min.mjs", location.href).href;
       return lib;
     });
     pdfjsPromise.catch(() => { pdfjsPromise = null; });
@@ -77,7 +78,13 @@ function loadPdfJs(){
 }
 async function openPdf(data){
   const lib = await loadPdfJs();
-  const task = lib.getDocument({data});
+  const cdn = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/";
+  const task = lib.getDocument({
+    data,
+    // 日本語PDFでフォントが埋め込まれていない場合に必要。これがないと文字が出ない
+    cMapUrl: cdn + "cmaps/", cMapPacked: true,
+    standardFontDataUrl: cdn + "standard_fonts/",
+  });
   task.onPassword = (updatePassword, reason) => {
     const pw = prompt(reason === 1 ? "このPDFにはパスワードが必要です" : "パスワードが違います。もう一度入力してください");
     if(pw) updatePassword(pw); else task.destroy();
@@ -723,6 +730,111 @@ const touchGestures = new Map(); // pointerId -> {x,y,t,type}
 let pinchStart = null;
 let lastTapAt = 0;
 
+
+/* 指の操作はページの上だけでなく画面全体（stage）で受ける。
+   ページ上だけで受けると、指が余白にかかった瞬間にピンチが始まらない。
+   iOS Safariのgestureイベントも併用し、ページ自体の拡大は止める。 */
+function attachStageGestures(){
+  const stage = $("#readerStage");
+  const spread = $("#spread");
+  const pts = new Map();
+  let pinch = null, pan = null, gestureZoom = null;
+
+  const dist2 = () => { const [a,b] = [...pts.values()]; return Math.hypot(a.x-b.x, a.y-b.y); };
+  const center2 = () => { const [a,b] = [...pts.values()]; return {x:(a.x+b.x)/2, y:(a.y+b.y)/2}; };
+
+  stage.addEventListener("pointerdown", e => {
+    if(e.pointerType === "pen" || canDraw(e)) return;   // 描く入力はink層が受ける
+    if(reader.penActive || isPalm(e)) return;            // 書き込み中の手のひらは無視
+    if(e.target.closest("button")) return;
+    pts.set(e.pointerId, {x:e.clientX, y:e.clientY, sx:e.clientX, sy:e.clientY, t:Date.now()});
+    try{ stage.setPointerCapture(e.pointerId); }catch{}
+    if(pts.size === 2){
+      pinch = {dist: dist2(), zoom: settings.zoom, center: center2()};
+      pan = null;
+    }else if(pts.size === 1){
+      pan = {x:e.clientX, y:e.clientY, sl:stage.scrollLeft, st:stage.scrollTop, moved:false};
+    }
+  });
+  stage.addEventListener("pointermove", e => {
+    if(!pts.has(e.pointerId)) return;
+    const p = pts.get(e.pointerId);
+    p.x = e.clientX; p.y = e.clientY;
+    if(pinch && pts.size === 2){
+      e.preventDefault();
+      settings.zoom = clamp(Math.round(pinch.zoom * dist2() / pinch.dist), 100, 400);
+      spread.style.transformOrigin = `${pinch.center.x}px ${pinch.center.y}px`;
+      spread.style.transform = `scale(${settings.zoom / pinch.zoom})`;
+      return;
+    }
+    if(pan && pts.size === 1 && settings.zoom > 100){
+      const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
+      if(Math.abs(dx) + Math.abs(dy) > 6) pan.moved = true;
+      if(pan.moved){
+        stage.scrollLeft = pan.sl - dx;
+        stage.scrollTop = pan.st - dy;
+      }
+    }
+  });
+  const finish = e => {
+    const p = pts.get(e.pointerId);
+    pts.delete(e.pointerId);
+    if(pinch && pts.size < 2){
+      pinch = null;
+      spread.style.transform = "";
+      saveSettings();
+      renderSpread();
+      pan = null;
+      return;
+    }
+    if(!p || e.type === "pointercancel"){ pan = null; return; }
+    const dx = e.clientX - p.sx, dy = e.clientY - p.sy, dt = Date.now() - p.t;
+    const wasPan = pan && pan.moved;
+    pan = null;
+    if(wasPan) return;
+    if(settings.zoom <= 100 && Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.6 && dt < 700){
+      const swipeRight = dx > 0;
+      if(isRtl() === swipeRight) goNext(); else goPrev();
+      return;
+    }
+    if(Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 350){
+      const now = Date.now();
+      if(now - lastTapAt < 320){
+        settings.zoom = settings.zoom > 100 ? 100 : 200;
+        saveSettings(); renderSpread();
+        lastTapAt = 0; return;
+      }
+      lastTapAt = now;
+      const rel = e.clientX / innerWidth;
+      setTimeout(() => {
+        if(!lastTapAt) return;
+        if(rel < 0.22) turnFromSide("left");
+        else if(rel > 0.78) turnFromSide("right");
+        else $("#reader").classList.toggle("chrome-hidden");
+      }, 330);
+    }
+  };
+  stage.addEventListener("pointerup", finish);
+  stage.addEventListener("pointercancel", finish);
+  // iOS Safari: ページ自体のピンチ拡大を止め、アプリの拡大に振り替える
+  stage.addEventListener("gesturestart", e => { e.preventDefault(); gestureZoom = settings.zoom; });
+  stage.addEventListener("gesturechange", e => {
+    e.preventDefault();
+    if(gestureZoom == null) return;
+    settings.zoom = clamp(Math.round(gestureZoom * e.scale), 100, 400);
+    spread.style.transformOrigin = `${e.clientX}px ${e.clientY}px`;
+    spread.style.transform = `scale(${settings.zoom / gestureZoom})`;
+  });
+  stage.addEventListener("gestureend", e => {
+    e.preventDefault();
+    if(gestureZoom == null) return;
+    gestureZoom = null;
+    spread.style.transform = "";
+    saveSettings();
+    renderSpread();
+  });
+}
+
 function attachInkHandlers(ink, page){
   ink.addEventListener("pointerdown", async e => {
     if(canDraw(e)){
@@ -753,13 +865,7 @@ function attachInkHandlers(ink, page){
       drawActiveStroke(ink, stroke);
       return;
     }
-    // 描けない入力（指・手のひら・マウス）はページ操作だけ
-    if(reader.penActive || isPalm(e)) return;      // 書き込み中の手のひらは完全無視
-    touchGestures.set(e.pointerId, {x: e.clientX, y: e.clientY, t: Date.now(), type: e.pointerType});
-    if(touchGestures.size === 2){
-      const [a, b] = [...touchGestures.values()];
-      pinchStart = {dist: Math.hypot(a.x - b.x, a.y - b.y), zoom: settings.zoom};
-    }
+    // 指の操作はstage側で受ける（ページ外に指がかかっても拡大できるように）
   });
   ink.addEventListener("pointermove", e => {
     if(ink._drawing && e.pointerId === ink._drawing.pointerId){
@@ -793,16 +899,6 @@ function attachInkHandlers(ink, page){
       eraseAt(e, ink, page);
       return;
     }
-    if(touchGestures.has(e.pointerId)){
-      const g = touchGestures.get(e.pointerId);
-      g.cx = e.clientX; g.cy = e.clientY;
-      if(pinchStart && touchGestures.size === 2){
-        const [a, b] = [...touchGestures.values()];
-        const dist = Math.hypot((a.cx ?? a.x) - (b.cx ?? b.x), (a.cy ?? a.y) - (b.cy ?? b.y));
-        settings.zoom = clamp(Math.round(pinchStart.zoom * dist / pinchStart.dist), 100, 300);
-        $("#spread").style.transform = `scale(${settings.zoom / pinchStart.zoom})`;
-      }
-    }
   });
   const finish = e => {
     if(ink._drawing && e.pointerId === ink._drawing.pointerId){
@@ -816,41 +912,6 @@ function attachInkHandlers(ink, page){
       ink._erasing = null; ink._eraseChanged = false;
     }
     if(e.pointerType === "pen"){ reader.penActive = false; reader.lastPenUpAt = Date.now(); }
-    const g = touchGestures.get(e.pointerId);
-    touchGestures.delete(e.pointerId);
-    if(pinchStart && touchGestures.size < 2){
-      pinchStart = null;
-      $("#spread").style.transform = "";
-      saveSettings();
-      renderSpread();
-      return;
-    }
-    if(!g || e.type === "pointercancel") return;
-    const dx = e.clientX - g.x, dy = e.clientY - g.y;
-    const dt = Date.now() - g.t;
-    if(Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.6 && dt < 700){
-      // 右開き: 右へスワイプ（ページを右へ返す）= 次へ
-      const swipeRight = dx > 0;
-      if(isRtl() === swipeRight) goNext(); else goPrev();
-      return;
-    }
-    if(Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 350){
-      const now = Date.now();
-      if(now - lastTapAt < 320){ // ダブルタップで拡大切替
-        settings.zoom = settings.zoom > 100 ? 100 : 200;
-        saveSettings(); renderSpread();
-        lastTapAt = 0; return;
-      }
-      lastTapAt = now;
-      const rect = ink.getBoundingClientRect();
-      const rel = (e.clientX - rect.left) / rect.width;
-      setTimeout(() => {
-        if(!lastTapAt) return; // ダブルタップに化けた
-        if(rel < 0.28) turnFromSide("left");
-        else if(rel > 0.72) turnFromSide("right");
-        else $("#reader").classList.toggle("chrome-hidden");
-      }, 330);
-    }
   };
   ink.addEventListener("pointerup", finish);
   ink.addEventListener("pointercancel", finish);
@@ -1130,6 +1191,7 @@ function init(){
     refreshBooks();
   };
   // reader chrome
+  attachStageGestures();
   $("#closeReaderBtn").onclick = () => closeReader();
   $("#edgeLeft").onclick = () => turnFromSide("left");
   $("#edgeRight").onclick = () => turnFromSide("right");
