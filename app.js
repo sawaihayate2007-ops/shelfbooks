@@ -1496,7 +1496,17 @@ function init(){
     }, 220);
   });
   if("serviceWorker" in navigator && location.protocol.startsWith("http")){
-    navigator.serviceWorker.register("sw.js", {updateViaCache: "none"}).then(r => r.update()).catch(()=>{});
+    let reloading = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if(reloading || reader.penActive) return;
+      reloading = true;
+      location.reload();
+    });
+    navigator.serviceWorker.register("sw.js", {updateViaCache: "none"}).then(reg => {
+      reg.update().catch(()=>{});
+      document.addEventListener("visibilitychange", () => { if(!document.hidden) reg.update().catch(()=>{}); });
+      addEventListener("focus", () => reg.update().catch(()=>{}));
+    }).catch(()=>{});
   }
   refreshBooks();
 }
