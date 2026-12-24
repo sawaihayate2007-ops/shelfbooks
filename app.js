@@ -1352,7 +1352,7 @@ function init(){
     resizeTimer = setTimeout(() => { if(reader.book) renderSpread(); }, 220);
   });
   if("serviceWorker" in navigator && location.protocol.startsWith("http")){
-    navigator.serviceWorker.register("sw.js").catch(()=>{});
+    navigator.serviceWorker.register("sw.js", {updateViaCache: "none"}).then(r => r.update()).catch(()=>{});
   }
   refreshBooks();
 }
