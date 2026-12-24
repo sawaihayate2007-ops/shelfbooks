@@ -522,7 +522,7 @@ function stageBox(){
 }
 async function renderPageArt(pageNum, maxW, maxH){
   const book = reader.book;
-  const zoom = settings.zoom / 100;
+  const zoom = 1; // 拡大はtransform側。描画は等倍固定
   if(book.kind === "pdf"){
     const page = await reader.pdf.getPage(pageNum);
     const base = page.getViewport({scale: 1});
@@ -842,6 +842,26 @@ function restoreAnchor(stage, a){
   stage.scrollLeft += (r.left + a.fx * r.width) - a.x;
   stage.scrollTop += (r.top + a.fy * r.height) - a.y;
 }
+const view = {scale: 1, tx: 0, ty: 0};
+function applyView(){
+  const spread = $("#spread");
+  spread.style.transformOrigin = "0 0";
+  spread.style.transform = `translate(${view.tx}px, ${view.ty}px) scale(${view.scale})`;
+  settings.zoom = Math.round(view.scale * 100);
+  syncZoomPill();
+}
+function zoomAt(clientX, clientY, newScale){
+  const stage = $("#readerStage"), sr = stage.getBoundingClientRect();
+  const x = clientX - sr.left, y = clientY - sr.top;
+  newScale = clamp(newScale, 1, 5);
+  const k = newScale / view.scale;
+  view.tx = x - (x - view.tx) * k;
+  view.ty = y - (y - view.ty) * k;
+  view.scale = newScale;
+  if(view.scale <= 1.001){ view.scale = 1; view.tx = 0; view.ty = 0; }
+  applyView();
+}
+function resetView(){ view.scale = 1; view.tx = 0; view.ty = 0; applyView(); }
 function attachStageGestures(){
   const stage = $("#readerStage");
   const spread = $("#spread");
@@ -858,12 +878,10 @@ function attachStageGestures(){
     pts.set(e.pointerId, {x:e.clientX, y:e.clientY, sx:e.clientX, sy:e.clientY, t:Date.now()});
     try{ stage.setPointerCapture(e.pointerId); }catch{}
     if(pts.size === 2){
-      const c0 = center2(), spr = spread.getBoundingClientRect();
-      pinch = {dist: dist2(), zoom: settings.zoom, center: c0, anchor: captureAnchor(stage, c0.x, c0.y),
-               ox: c0.x - spr.left, oy: c0.y - spr.top};
+      pinch = {dist: dist2(), scale: view.scale, center: center2()};
       pan = null;
     }else if(pts.size === 1){
-      pan = {x:e.clientX, y:e.clientY, sl:stage.scrollLeft, st:stage.scrollTop, moved:false};
+      pan = {x:e.clientX, y:e.clientY, tx:view.tx, ty:view.ty, moved:false};
     }
   });
   stage.addEventListener("pointermove", e => {
@@ -872,39 +890,26 @@ function attachStageGestures(){
     p.x = e.clientX; p.y = e.clientY;
     if(pinch && pts.size === 2){
       e.preventDefault();
-      settings.zoom = clamp(Math.round(pinch.zoom * dist2() / pinch.dist), 100, 500);
-      spread.style.transformOrigin = `${pinch.ox}px ${pinch.oy}px`;
-      spread.style.transform = `scale(${settings.zoom / pinch.zoom})`; syncZoomPill();
+      const c = center2();
+      zoomAt(c.x, c.y, pinch.scale * dist2() / pinch.dist);
       return;
     }
-    if(pan && pts.size === 1 && settings.zoom > 100){
+    if(pan && pts.size === 1 && view.scale > 1){
       const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
       if(Math.abs(dx) + Math.abs(dy) > 6) pan.moved = true;
-      if(pan.moved){
-        stage.scrollLeft = pan.sl - dx;
-        stage.scrollTop = pan.st - dy;
-      }
+      if(pan.moved){ view.tx = pan.tx + dx; view.ty = pan.ty + dy; applyView(); }
     }
   });
   const finish = e => {
     const p = pts.get(e.pointerId);
     pts.delete(e.pointerId);
-    if(pinch && pts.size < 2){
-      const ratio = settings.zoom / pinch.zoom;
-      const anchor = pinch.anchor;
-      pinch = null;
-      spread.style.transform = "";
-      saveSettings();
-      renderSpread().then(() => restoreAnchor(stage, anchor));
-      pan = null;
-      return;
-    }
+    if(pinch && pts.size < 2){ pinch = null; pan = null; saveSettings(); return; }
     if(!p || e.type === "pointercancel"){ pan = null; return; }
     const dx = e.clientX - p.sx, dy = e.clientY - p.sy, dt = Date.now() - p.t;
     const wasPan = pan && pan.moved;
     pan = null;
     if(wasPan) return;
-    if(settings.zoom <= 100 && Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.6 && dt < 700){
+    if(view.scale <= 1 && Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.6 && dt < 700){
       const swipeRight = dx > 0;
       if(isRtl() === swipeRight) goNext(); else goPrev();
       return;
@@ -912,11 +917,8 @@ function attachStageGestures(){
     if(Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 350){
       const now = Date.now();
       if(now - lastTapAt < 320){
-        const oldZoom = settings.zoom;
-        settings.zoom = oldZoom > 100 ? 100 : 200;
-        const anchor = captureAnchor(stage, e.clientX, e.clientY);
+        if(view.scale > 1) resetView(); else zoomAt(e.clientX, e.clientY, 2);
         saveSettings();
-        renderSpread().then(() => restoreAnchor(stage, anchor));
         lastTapAt = 0; return;
       }
       lastTapAt = now;
@@ -933,29 +935,13 @@ function attachStageGestures(){
   stage.addEventListener("pointercancel", finish);
   // iOS Safari: ページ自体のピンチ拡大を止め、アプリの拡大に振り替える
   stage.addEventListener("touchmove", e => { if(e.touches.length > 1) e.preventDefault(); }, {passive:false});
-  stage.addEventListener("gesturestart", e => { e.preventDefault(); gestureZoom = settings.zoom;
-    const sr = stage.getBoundingClientRect();
-    gestureCenter = captureAnchor(stage, e.clientX, e.clientY);
-    const spr2 = spread.getBoundingClientRect();
-    gestureCenter = gestureCenter && {...gestureCenter, ox: e.clientX - spr2.left, oy: e.clientY - spr2.top};
-  });
+  stage.addEventListener("gesturestart", e => { e.preventDefault(); gestureZoom = view.scale; gestureCenter = {x: e.clientX, y: e.clientY}; }, {passive:false});
   stage.addEventListener("gesturechange", e => {
     e.preventDefault();
     if(gestureZoom == null) return;
-    settings.zoom = clamp(Math.round(gestureZoom * e.scale), 100, 500);
-    if(gestureCenter) spread.style.transformOrigin = `${gestureCenter.ox}px ${gestureCenter.oy}px`;
-    spread.style.transform = `scale(${settings.zoom / gestureZoom})`; syncZoomPill();
+    zoomAt(gestureCenter.x, gestureCenter.y, gestureZoom * e.scale);
   });
-  stage.addEventListener("gestureend", e => {
-    e.preventDefault();
-    if(gestureZoom == null) return;
-    const ratio = settings.zoom / gestureZoom;
-    const c = gestureCenter;
-    gestureZoom = null; gestureCenter = null;
-    spread.style.transform = "";
-    saveSettings();
-    renderSpread().then(() => restoreAnchor(stage, c));
-  }, {passive:false});
+  stage.addEventListener("gestureend", e => { e.preventDefault(); gestureZoom = null; gestureCenter = null; saveSettings(); }, {passive:false});
 }
 
 function attachInkHandlers(ink, page){
@@ -1168,7 +1154,7 @@ function showSettingsPanel(){
   $("#setSpread").onchange = async e => { book.spread = e.target.value; await dbPut("books", book); renderSpread(); };
   $("#setTurn").onchange = e => { settings.turn = e.target.value; saveSettings(); };
   $("#setBrightness").oninput = e => { settings.brightness = Number(e.target.value); saveSettings(); updateReaderChrome(); };
-  $("#setZoom").oninput = e => { settings.zoom = Number(e.target.value); saveSettings(); renderSpread(); };
+  $("#setZoom").oninput = e => { const st = $("#readerStage").getBoundingClientRect(); zoomAt(st.left + st.width/2, st.top + st.height/2, Number(e.target.value)/100); saveSettings(); };
   $("#setInkInput").onchange = e => { settings.inkInput = e.target.value; saveSettings(); syncInkBar(); };
   $("#setPressure").onchange = e => { settings.pressure = e.target.checked; saveSettings(); renderSpread(); };
 }
@@ -1366,7 +1352,7 @@ function init(){
     }
   };
   $("#exportPdfBtn").onclick = exportAnnotatedPdf;
-  const applyZoom = z => { settings.zoom = clamp(Math.round(z), 100, 500); saveSettings(); renderSpread(); syncZoomPill(); };
+  const applyZoom = z => { const st = $("#readerStage").getBoundingClientRect(); zoomAt(st.left + st.width/2, st.top + st.height/2, z/100); saveSettings(); };
   $("#zoomResetBtn").onclick = () => applyZoom(100);
   $("#zoomInBtn").onclick = () => applyZoom(settings.zoom * 1.25);
   $("#zoomOutBtn").onclick = () => applyZoom(settings.zoom / 1.25);
