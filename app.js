@@ -974,9 +974,17 @@ function attachStageGestures(){
   stage.addEventListener("pointercancel", finish);
   // iOS Safari: ページ自体のピンチ拡大を止め、アプリの拡大に振り替える
   stage.addEventListener("touchmove", e => { if(e.touches.length > 1) e.preventDefault(); }, {passive:false});
-  stage.addEventListener("gesturestart", e => e.preventDefault(), {passive:false});
-  stage.addEventListener("gesturechange", e => e.preventDefault(), {passive:false});
-  stage.addEventListener("gestureend", e => { e.preventDefault(); scheduleSharpen(); }, {passive:false});
+  let gZoom = null;
+  stage.addEventListener("gesturestart", e => {
+    e.preventDefault();
+    gZoom = pinch ? null : {scale: view.scale, x: e.clientX, y: e.clientY};
+  }, {passive:false});
+  stage.addEventListener("gesturechange", e => {
+    e.preventDefault();
+    if(pinch || !gZoom) return;   // 指の動きで拡大できている時は二重に効かせない
+    zoomAt(gZoom.x, gZoom.y, gZoom.scale * e.scale);
+  }, {passive:false});
+  stage.addEventListener("gestureend", e => { e.preventDefault(); gZoom = null; scheduleSharpen(); }, {passive:false});
 }
 
 function attachInkHandlers(ink, page){
