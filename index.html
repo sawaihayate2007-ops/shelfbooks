@@ -9,15 +9,15 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.svg">
-<link rel="stylesheet" href="styles.css?v=20261224o">
+<link rel="stylesheet" href="styles.css?v=20261224p">
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js" defer></script>
-<script src="app.js?v=20261224o" defer></script>
+<script src="app.js?v=20261224p" defer></script>
 <style>
 /* 旧キャッシュのCSSが残ってもペンケースだけは右端縦置きにする */
-#inkBar{position:absolute!important;right:66px!important;left:auto!important;bottom:auto!important;top:50%!important;transform:translateY(-50%)!important;flex-direction:column!important;max-width:none!important}
+#inkBar{position:absolute;right:66px;top:50%;transform:translateY(-50%);flex-direction:column;max-width:none}
 #inkBar.collapsed>*:not(#inkHandle){display:none!important}
-#inkBar.horizontal{flex-direction:row!important;top:auto!important;bottom:84px!important;right:50%!important;transform:translateX(50%)!important;max-width:calc(100vw - 24px)!important;overflow-x:auto}
+#inkBar.horizontal{flex-direction:row;top:auto;bottom:84px;right:50%;transform:translateX(50%);max-width:calc(100vw - 24px);overflow-x:auto}
 #zoomPill{position:absolute;left:14px;bottom:84px;z-index:11;display:flex;align-items:center;gap:.15rem;background:rgba(20,24,40,.82);color:#fff;border-radius:999px;padding:.25rem .4rem}
 #zoomPill button{background:none;border:0;color:#fff;font-size:1rem;padding:.25rem .55rem;cursor:pointer}
 #zoomPillPct{min-width:3.4em;text-align:center;font-size:.85rem}
@@ -25,7 +25,7 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><div><h1>ShelfBooks</h1><p>本棚PDF・コミックビューア <span class="app-version">v17</span></p></div></div>
+  <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><div><h1>ShelfBooks</h1><p>本棚PDF・コミックビューア <span class="app-version">v18</span></p></div></div>
   <div class="top-actions">
     <label class="search"><span aria-hidden="true">⌕</span><input id="searchInput" type="search" placeholder="書籍名を検索" autocomplete="off"></label>
     <select id="sortSelect" aria-label="並び替え">
@@ -132,7 +132,7 @@
     <button id="clearPageBtn" title="このページの書き込みを消す">ページ消去</button>
     <button id="exportPdfBtn" title="書き込み入りのPDFを書き出す">PDF書き出し</button>
     <button id="readerSettingsBtn">表示設定</button>
-    <span class="app-version" title="ShelfBooksのバージョン">v17</span>
+    <span class="app-version" title="ShelfBooksのバージョン">v18</span>
   </header>
 
   <footer id="readerFooter" class="reader-chrome">

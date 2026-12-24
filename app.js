@@ -593,8 +593,8 @@ async function renderSpread(turnDir){
     const pageNum = Number(wrap.dataset.page);
     const ink = $(".ink-layer:not(.active-ink)", wrap);
     const active = $(".active-ink", wrap);
-    const rect = wrap.getBoundingClientRect();
-    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const rect = {width: wrap.offsetWidth, height: wrap.offsetHeight};
+    const dpr = Math.min(Math.min(devicePixelRatio || 1, 2) * view.scale, 4);
     for(const c of [ink, active]){
       c.width = Math.round(rect.width * dpr);
       c.height = Math.round(rect.height * dpr);
@@ -625,8 +625,8 @@ function updateReaderChrome(){
   // 端ボタン: 右開きでは左が「次へ」、右が「前へ」
   const left = $("#edgeLeft"), right = $("#edgeRight");
   if(isRtl()){
-    left.textContent = "次へ ›"; left.setAttribute("aria-label", "次のページへ");
-    right.textContent = "‹ 前へ"; right.setAttribute("aria-label", "前のページへ");
+    left.textContent = "‹ 次へ"; left.setAttribute("aria-label", "次のページへ");
+    right.textContent = "前へ ›"; right.setAttribute("aria-label", "前のページへ");
   }else{
     left.textContent = "‹ 前へ"; left.setAttribute("aria-label", "前のページへ");
     right.textContent = "次へ ›"; right.setAttribute("aria-label", "次のページへ");
@@ -980,7 +980,7 @@ function attachStageGestures(){
 }
 
 function attachInkHandlers(ink, page){
-  ink.addEventListener("pointerdown", async e => {
+  ink.addEventListener("pointerdown", e => {
     if(canDraw(e)){
       e.preventDefault();
       $("#inkBar").classList.add("collapsed"); // 描き始めたらペンケースを畳む（数学アプリの実績）
@@ -991,7 +991,8 @@ function attachInkHandlers(ink, page){
       // ペンが絶対優先: 手のひらが先に触れて始まったtouchジェスチャは破棄する
       // （ページ送りはtouch終了時に確定するので、ここで消せば元位置のまま）
       cancelStageGestures();
-      const strokes = await loadStrokes(page);
+      const strokes = reader.strokes.get(page) || [];
+      if(!reader.strokes.has(page)) reader.strokes.set(page, strokes);
       const before = [...strokes];
       if(settings.tool === "eraser"){
         ink._erasing = {before, last: pointFromEvent(e, ink)};
@@ -1353,7 +1354,7 @@ function init(){
   $("#bookmarkBtn").onclick = async () => {
     const book = reader.book; if(!book) return;
     book.bookmarks = book.bookmarks || [];
-    const i = book.bookmarks.findIndex(bm => bm.page === reader.page);
+    const pages = visiblePages(); const i = book.bookmarks.findIndex(bm => pages.includes(bm.page));
     if(i >= 0) book.bookmarks.splice(i, 1);
     else{
       const memo = prompt(`${reader.page}ページにしおりを付けます。メモ（空でも可）`, "");
