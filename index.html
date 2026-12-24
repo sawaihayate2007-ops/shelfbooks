@@ -13,6 +13,11 @@
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js" defer></script>
 <script src="app.js?v=20261224b" defer></script>
+<style>
+/* 旧キャッシュのCSSが残ってもペンケースだけは右端縦置きにする */
+#inkBar{position:absolute!important;right:66px!important;left:auto!important;bottom:auto!important;top:50%!important;transform:translateY(-50%)!important;flex-direction:column!important;max-width:none!important}
+#inkBar.collapsed>*:not(#inkHandle){display:none!important}
+</style>
 </head>
 <body>
 <header class="topbar">
