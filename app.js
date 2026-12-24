@@ -527,7 +527,7 @@ async function renderPageArt(pageNum, maxW, maxH, res = 1){
     const page = await reader.pdf.getPage(pageNum);
     const base = page.getViewport({scale: 1});
     const fit = Math.min(maxW / base.width, maxH / base.height) * zoom;
-    const dpr = Math.min(devicePixelRatio || 1, 2) * res;
+    const dpr = Math.min(Math.min(devicePixelRatio || 1, 2) * res, 4);
     const vp = page.getViewport({scale: fit * dpr});
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
@@ -876,6 +876,14 @@ function scheduleSharpen(){
     const maxW = spreadMode() ? box.w / 2 : box.w;
     for(const wrap of $$("#spread .page")){
       const pageNum = Number(wrap.dataset.page);
+      // 線の面も拡大率に合わせて細かくする（表示サイズは変えない）
+      const rect = wrap.getBoundingClientRect();
+      const dpr = Math.min(Math.min(devicePixelRatio || 1, 2) * view.scale, 4);
+      for(const c of $$(".ink-layer", wrap)){
+        c.width = Math.round(rect.width / view.scale * dpr);
+        c.height = Math.round(rect.height / view.scale * dpr);
+      }
+      redrawPage(pageNum);
       const old = $(".page-art", wrap);
       if(!old) continue;
       const art = await renderPageArt(pageNum, maxW, box.h, Math.min(view.scale, 4));
@@ -884,23 +892,28 @@ function scheduleSharpen(){
     }
   }, 350);
 }
+let cancelStageGestures = () => {};
 function attachStageGestures(){
   const stage = $("#readerStage");
   const spread = $("#spread");
   const pts = new Map();
-  let pinch = null, pan = null, gestureZoom = null, gestureCenter = null;
+  cancelStageGestures = () => { pts.clear(); pan = null; pinch = null; };
+  let pinch = null, pan = null, justPinchedUntil = 0;
 
   const dist2 = () => { const [a,b] = [...pts.values()]; return Math.hypot(a.x-b.x, a.y-b.y); };
   const center2 = () => { const [a,b] = [...pts.values()]; return {x:(a.x+b.x)/2, y:(a.y+b.y)/2}; };
 
   stage.addEventListener("pointerdown", e => {
-    if(e.pointerType === "pen" || canDraw(e)) return;   // 描く入力はink層が受ける
+    if(canDraw(e)) return;   // 描く入力はink層が受ける
     if(reader.penActive || isPalm(e)) return;            // 書き込み中の手のひらは無視
     if(e.target.closest("button")) return;
     pts.set(e.pointerId, {x:e.clientX, y:e.clientY, sx:e.clientX, sy:e.clientY, t:Date.now()});
     try{ stage.setPointerCapture(e.pointerId); }catch{}
     if(pts.size === 2){
-      pinch = {dist: dist2(), scale: view.scale, center: center2()};
+      const sr0 = stage.getBoundingClientRect(), c0 = center2();
+      pinch = {dist: Math.max(10, dist2()), scale: view.scale,
+               wx: (c0.x - sr0.left - view.tx) / view.scale,
+               wy: (c0.y - sr0.top - view.ty) / view.scale};
       pan = null;
     }else if(pts.size === 1){
       pan = {x:e.clientX, y:e.clientY, tx:view.tx, ty:view.ty, moved:false};
@@ -912,8 +925,12 @@ function attachStageGestures(){
     p.x = e.clientX; p.y = e.clientY;
     if(pinch && pts.size === 2){
       e.preventDefault();
-      const c = center2();
-      zoomAt(c.x, c.y, pinch.scale * dist2() / pinch.dist);
+      const sr = stage.getBoundingClientRect(), c = center2();
+      view.scale = clamp(pinch.scale * dist2() / pinch.dist, 1, 5);
+      view.tx = (c.x - sr.left) - pinch.wx * view.scale;
+      view.ty = (c.y - sr.top) - pinch.wy * view.scale;
+      if(view.scale <= 1.001){ view.scale = 1; view.tx = 0; view.ty = 0; }
+      applyView();
       return;
     }
     if(pan && pts.size === 1 && view.scale > 1){
@@ -925,8 +942,8 @@ function attachStageGestures(){
   const finish = e => {
     const p = pts.get(e.pointerId);
     pts.delete(e.pointerId);
-    if(pinch && pts.size < 2){ pinch = null; pan = null; saveSettings(); scheduleSharpen(); return; }
-    if(!p || e.type === "pointercancel"){ pan = null; return; }
+    if(pinch && pts.size < 2){ pinch = null; pan = null; justPinchedUntil = Date.now() + 300; saveSettings(); scheduleSharpen(); return; }
+    if(!p || e.type === "pointercancel" || Date.now() < justPinchedUntil){ pan = null; return; }
     const dx = e.clientX - p.sx, dy = e.clientY - p.sy, dt = Date.now() - p.t;
     const wasPan = pan && pan.moved;
     pan = null;
@@ -947,8 +964,8 @@ function attachStageGestures(){
       const rel = e.clientX / innerWidth;
       setTimeout(() => {
         if(!lastTapAt) return;
-        if(rel < 0.22) turnFromSide("left");
-        else if(rel > 0.78) turnFromSide("right");
+        if(view.scale <= 1.02 && rel < 0.22) turnFromSide("left");
+        else if(view.scale <= 1.02 && rel > 0.78) turnFromSide("right");
         else $("#reader").classList.toggle("chrome-hidden");
       }, 330);
     }
@@ -957,13 +974,9 @@ function attachStageGestures(){
   stage.addEventListener("pointercancel", finish);
   // iOS Safari: ページ自体のピンチ拡大を止め、アプリの拡大に振り替える
   stage.addEventListener("touchmove", e => { if(e.touches.length > 1) e.preventDefault(); }, {passive:false});
-  stage.addEventListener("gesturestart", e => { e.preventDefault(); gestureZoom = view.scale; gestureCenter = {x: e.clientX, y: e.clientY}; }, {passive:false});
-  stage.addEventListener("gesturechange", e => {
-    e.preventDefault();
-    if(gestureZoom == null) return;
-    zoomAt(gestureCenter.x, gestureCenter.y, gestureZoom * e.scale);
-  });
-  stage.addEventListener("gestureend", e => { e.preventDefault(); gestureZoom = null; gestureCenter = null; saveSettings(); scheduleSharpen(); }, {passive:false});
+  stage.addEventListener("gesturestart", e => e.preventDefault(), {passive:false});
+  stage.addEventListener("gesturechange", e => e.preventDefault(), {passive:false});
+  stage.addEventListener("gestureend", e => { e.preventDefault(); scheduleSharpen(); }, {passive:false});
 }
 
 function attachInkHandlers(ink, page){
@@ -977,8 +990,7 @@ function attachInkHandlers(ink, page){
       reader.penActive = e.pointerType === "pen";
       // ペンが絶対優先: 手のひらが先に触れて始まったtouchジェスチャは破棄する
       // （ページ送りはtouch終了時に確定するので、ここで消せば元位置のまま）
-      touchGestures.clear();
-      if(pinchStart){ pinchStart = null; $("#spread").style.transform = ""; }
+      cancelStageGestures();
       const strokes = await loadStrokes(page);
       const before = [...strokes];
       if(settings.tool === "eraser"){
