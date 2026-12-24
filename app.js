@@ -825,7 +825,7 @@ function attachStageGestures(){
   const stage = $("#readerStage");
   const spread = $("#spread");
   const pts = new Map();
-  let pinch = null, pan = null, gestureZoom = null;
+  let pinch = null, pan = null, gestureZoom = null, gestureCenter = null;
 
   const dist2 = () => { const [a,b] = [...pts.values()]; return Math.hypot(a.x-b.x, a.y-b.y); };
   const center2 = () => { const [a,b] = [...pts.values()]; return {x:(a.x+b.x)/2, y:(a.y+b.y)/2}; };
@@ -895,8 +895,17 @@ function attachStageGestures(){
     if(Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 350){
       const now = Date.now();
       if(now - lastTapAt < 320){
-        settings.zoom = settings.zoom > 100 ? 100 : 200;
-        saveSettings(); renderSpread();
+        const oldZoom = settings.zoom;
+        settings.zoom = oldZoom > 100 ? 100 : 200;
+        const sr = stage.getBoundingClientRect();
+        const tx = e.clientX - sr.left, ty = e.clientY - sr.top;
+        const sl = stage.scrollLeft, st = stage.scrollTop;
+        const ratio = settings.zoom / oldZoom;
+        saveSettings();
+        renderSpread().then(() => {
+          stage.scrollLeft = (sl + tx) * ratio - tx;
+          stage.scrollTop = (st + ty) * ratio - ty;
+        });
         lastTapAt = 0; return;
       }
       lastTapAt = now;
@@ -912,7 +921,10 @@ function attachStageGestures(){
   stage.addEventListener("pointerup", finish);
   stage.addEventListener("pointercancel", finish);
   // iOS Safari: ページ自体のピンチ拡大を止め、アプリの拡大に振り替える
-  stage.addEventListener("gesturestart", e => { e.preventDefault(); gestureZoom = settings.zoom; });
+  stage.addEventListener("gesturestart", e => { e.preventDefault(); gestureZoom = settings.zoom;
+    const sr = stage.getBoundingClientRect();
+    gestureCenter = {x: e.clientX - sr.left, y: e.clientY - sr.top, sl: stage.scrollLeft, st: stage.scrollTop};
+  });
   stage.addEventListener("gesturechange", e => {
     e.preventDefault();
     if(gestureZoom == null) return;
@@ -924,10 +936,14 @@ function attachStageGestures(){
   stage.addEventListener("gestureend", e => {
     e.preventDefault();
     if(gestureZoom == null) return;
-    gestureZoom = null;
+    const ratio = settings.zoom / gestureZoom;
+    const c = gestureCenter;
+    gestureZoom = null; gestureCenter = null;
     spread.style.transform = "";
     saveSettings();
-    renderSpread();
+    renderSpread().then(() => {
+      if(c){ stage.scrollLeft = (c.sl + c.x) * ratio - c.x; stage.scrollTop = (c.st + c.y) * ratio - c.y; }
+    });
   });
 }
 
