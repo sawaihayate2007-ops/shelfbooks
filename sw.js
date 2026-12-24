@@ -1,5 +1,5 @@
-const CACHE = "shelfbooks-v6";
-const SHELL = ["./", "index.html", "styles.css?v=20261224d", "app.js?v=20261224d", "icon.svg", "manifest.webmanifest", "vendor/pdf.min.mjs", "vendor/pdf.worker.min.mjs"];
+const CACHE = "shelfbooks-v7";
+const SHELL = ["./", "index.html", "styles.css?v=20261224e", "app.js?v=20261224e", "icon.svg", "manifest.webmanifest", "vendor/pdf.min.mjs", "vendor/pdf.worker.min.mjs"];
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

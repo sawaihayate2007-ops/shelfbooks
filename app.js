@@ -849,8 +849,9 @@ function attachStageGestures(){
     p.x = e.clientX; p.y = e.clientY;
     if(pinch && pts.size === 2){
       e.preventDefault();
-      settings.zoom = clamp(Math.round(pinch.zoom * dist2() / pinch.dist), 100, 400);
-      spread.style.transformOrigin = `${pinch.center.x}px ${pinch.center.y}px`;
+      settings.zoom = clamp(Math.round(pinch.zoom * dist2() / pinch.dist), 100, 500);
+      const sr = stage.getBoundingClientRect();
+      spread.style.transformOrigin = `${stage.scrollLeft + pinch.center.x - sr.left}px ${stage.scrollTop + pinch.center.y - sr.top}px`;
       spread.style.transform = `scale(${settings.zoom / pinch.zoom})`;
       return;
     }
@@ -868,7 +869,8 @@ function attachStageGestures(){
     pts.delete(e.pointerId);
     if(pinch && pts.size < 2){
       const ratio = settings.zoom / pinch.zoom;
-      const pinchCenterX = pinch.center.x, pinchCenterY = pinch.center.y;
+      const sr = stage.getBoundingClientRect();
+      const pinchCenterX = pinch.center.x - sr.left, pinchCenterY = pinch.center.y - sr.top;
       const cx = stage.scrollLeft + pinchCenterX, cy = stage.scrollTop + pinchCenterY;
       pinch = null;
       spread.style.transform = "";
@@ -914,8 +916,9 @@ function attachStageGestures(){
   stage.addEventListener("gesturechange", e => {
     e.preventDefault();
     if(gestureZoom == null) return;
-    settings.zoom = clamp(Math.round(gestureZoom * e.scale), 100, 400);
-    spread.style.transformOrigin = `${e.clientX}px ${e.clientY}px`;
+    settings.zoom = clamp(Math.round(gestureZoom * e.scale), 100, 500);
+    const sr2 = stage.getBoundingClientRect();
+    spread.style.transformOrigin = `${stage.scrollLeft + e.clientX - sr2.left}px ${stage.scrollTop + e.clientY - sr2.top}px`;
     spread.style.transform = `scale(${settings.zoom / gestureZoom})`;
   });
   stage.addEventListener("gestureend", e => {

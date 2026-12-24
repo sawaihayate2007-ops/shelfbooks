@@ -119,9 +119,9 @@ dialog label{display:grid;gap:.35rem;font-weight:600;font-size:.9rem}
 #spread.rtl{flex-direction:row-reverse}
 .page{
   position:relative;flex:none;background:#fff;box-shadow:0 14px 44px rgba(0,0,0,.55);
-  max-width:100%;
+  max-width:none;
 }
-.page canvas.page-art,.page img.page-art{display:block;max-width:100%;height:auto;user-select:none;-webkit-user-drag:none}
+.page canvas.page-art,.page img.page-art{display:block;max-width:none;user-select:none;-webkit-user-drag:none}
 .page canvas.ink-layer{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
 #brightnessVeil{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:5}
 .edge-turn{
@@ -162,14 +162,14 @@ dialog label{display:grid;gap:.35rem;font-weight:600;font-size:.9rem}
 #reader.chrome-hidden #inkBar{opacity:.25}
 #reader.chrome-hidden #inkBar:hover{opacity:1}
 .ink-group{display:flex;flex-direction:column;gap:.3rem;align-items:center}
-.ink-group button{padding:.42rem .5rem;border-radius:9px;white-space:nowrap}
+.ink-group button{padding:.28rem .38rem;font-size:.8rem;border-radius:9px;white-space:nowrap}
 .ink-group button.active{background:#2b1d12;color:#ffeecb;font-weight:700}
 .ink-group.colors{display:grid;grid-template-columns:1fr 1fr}
-.ink-group.colors button{width:28px;height:28px;padding:0;border-radius:99px;background:var(--c);border:2px solid #fff;box-shadow:0 0 0 1px #cbb894}
+.ink-group.colors button{width:22px;height:22px;padding:0;border-radius:99px;background:var(--c);border:2px solid #fff;box-shadow:0 0 0 1px #cbb894}
 .ink-group.colors button.active{box-shadow:0 0 0 2px #fff,0 0 0 4px #2b1d12}
 #inkColorCustom{width:30px;height:30px;padding:0;border:0;background:none;cursor:pointer}
 .ink-width{display:flex;flex-direction:column;align-items:center;gap:.25rem;font-size:.78rem;font-weight:600}
-.ink-width input{width:64px;accent-color:var(--accent)}
+.ink-width input{width:48px;accent-color:var(--accent)}
 #inkStatus{display:none}
 
 #readerPanel{
@@ -210,3 +210,6 @@ dialog label{display:grid;gap:.35rem;font-weight:600;font-size:.9rem}
   .reader-chrome{gap:.35rem;padding:.45rem}
   .reader-chrome button{padding:.45rem .55rem;font-size:.88rem}
 }
+
+#inkBar{gap:.3rem!important;padding:.35rem .3rem!important}
+#inkBar.horizontal .ink-group{flex-direction:row}
