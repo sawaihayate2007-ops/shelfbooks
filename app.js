@@ -1781,11 +1781,40 @@ document.addEventListener("DOMContentLoaded", init);
     }
     return el.tagName.toLowerCase();
   };
-  const componentName = el => {
+  const componentLabel = el => {
     const label = el.getAttribute("aria-label") || el.title || el.placeholder ||
       (el.tagName === "SELECT" ? el.getAttribute("aria-label") : "") ||
       (el.textContent || "").replace(/\s+/g, " ").trim();
     return (label || el.tagName.toLowerCase()).slice(0, 40);
+  };
+  // 任意項目（2026-12-24本人承認）: 見た目の現在値と、コード内で対象を特定する情報。
+  // 画面には出さない。要望の差分（現在値→希望値）と特定情報として親が残す。
+  const cssEscape = s => (window.CSS && window.CSS.escape) ? window.CSS.escape(s) : String(s).replace(/[^a-zA-Z0-9_-]/g, "\\$&");
+  const componentSelector = el => {
+    if(el.id) return `#${cssEscape(el.id)}`;
+    for(const key of ["view", "filter", "tool", "color", "size"]){
+      if(el.dataset && el.dataset[key]) return `${el.tagName.toLowerCase()}[data-${key}="${el.dataset[key]}"]`;
+    }
+    const parts = [];
+    let node = el;
+    while(node && node !== document.body && parts.length < 4){
+      if(node.id){ parts.unshift(`#${cssEscape(node.id)}`); break; }
+      let part = node.tagName.toLowerCase();
+      const cls = [...node.classList].filter(c => !/^(active|selected|hidden|open)$/.test(c))[0];
+      if(cls) part += `.${cssEscape(cls)}`;
+      const parent = node.parentElement;
+      if(parent){
+        const same = [...parent.children].filter(c => c.tagName === node.tagName);
+        if(same.length > 1) part += `:nth-of-type(${same.indexOf(node) + 1})`;
+      }
+      parts.unshift(part);
+      node = parent;
+    }
+    return parts.join(" > ");
+  };
+  const componentCodeName = el => {
+    const id = componentId(el);
+    return id !== el.tagName.toLowerCase() ? id : ([...el.classList][0] || id);
   };
   const collect = () => {
     const out = [];
@@ -1800,9 +1829,19 @@ document.addEventListener("DOMContentLoaded", init);
       if(style.display === "none" || style.visibility === "hidden") continue;
       out.push({
         id: componentId(el),
-        name: componentName(el),
+        name: componentLabel(el),
         role: el.getAttribute("role") || el.tagName.toLowerCase(),
         rect: {x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height)},
+        style: {
+          fontSize: style.fontSize,
+          padding: style.padding,
+          color: style.color,
+          backgroundColor: style.backgroundColor,
+        },
+        selector: componentSelector(el),
+        componentName: componentCodeName(el),
+        // 静的な部品はindex.html、生成される部品はapp.jsにある目安
+        sourceFile: el.id ? "index.html" : "app.js",
       });
     }
     return out;
