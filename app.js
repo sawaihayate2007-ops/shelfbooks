@@ -520,14 +520,14 @@ function stageBox(){
     h: Math.max(200, stage.clientHeight - padY),
   };
 }
-async function renderPageArt(pageNum, maxW, maxH){
+async function renderPageArt(pageNum, maxW, maxH, res = 1){
   const book = reader.book;
   const zoom = 1; // 拡大はtransform側。描画は等倍固定
   if(book.kind === "pdf"){
     const page = await reader.pdf.getPage(pageNum);
     const base = page.getViewport({scale: 1});
     const fit = Math.min(maxW / base.width, maxH / base.height) * zoom;
-    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const dpr = Math.min(devicePixelRatio || 1, 2) * res;
     const vp = page.getViewport({scale: fit * dpr});
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
@@ -862,6 +862,23 @@ function zoomAt(clientX, clientY, newScale){
   applyView();
 }
 function resetView(){ view.scale = 1; view.tx = 0; view.ty = 0; applyView(); }
+let sharpenTimer = null;
+function scheduleSharpen(){
+  clearTimeout(sharpenTimer);
+  sharpenTimer = setTimeout(async () => {
+    if(!reader.book || reader.book.kind !== "pdf") return;
+    const box = stageBox();
+    const maxW = spreadMode() ? box.w / 2 : box.w;
+    for(const wrap of $$("#spread .page")){
+      const pageNum = Number(wrap.dataset.page);
+      const old = $(".page-art", wrap);
+      if(!old) continue;
+      const art = await renderPageArt(pageNum, maxW, box.h, Math.min(view.scale, 3));
+      art.style.width = old.style.width; art.style.height = old.style.height;
+      old.replaceWith(art);
+    }
+  }, 350);
+}
 function attachStageGestures(){
   const stage = $("#readerStage");
   const spread = $("#spread");
@@ -903,7 +920,7 @@ function attachStageGestures(){
   const finish = e => {
     const p = pts.get(e.pointerId);
     pts.delete(e.pointerId);
-    if(pinch && pts.size < 2){ pinch = null; pan = null; saveSettings(); return; }
+    if(pinch && pts.size < 2){ pinch = null; pan = null; saveSettings(); scheduleSharpen(); return; }
     if(!p || e.type === "pointercancel"){ pan = null; return; }
     const dx = e.clientX - p.sx, dy = e.clientY - p.sy, dt = Date.now() - p.t;
     const wasPan = pan && pan.moved;
@@ -918,7 +935,7 @@ function attachStageGestures(){
       const now = Date.now();
       if(now - lastTapAt < 320){
         if(view.scale > 1) resetView(); else zoomAt(e.clientX, e.clientY, 2);
-        saveSettings();
+        saveSettings(); scheduleSharpen();
         lastTapAt = 0; return;
       }
       lastTapAt = now;
@@ -941,7 +958,7 @@ function attachStageGestures(){
     if(gestureZoom == null) return;
     zoomAt(gestureCenter.x, gestureCenter.y, gestureZoom * e.scale);
   });
-  stage.addEventListener("gestureend", e => { e.preventDefault(); gestureZoom = null; gestureCenter = null; saveSettings(); }, {passive:false});
+  stage.addEventListener("gestureend", e => { e.preventDefault(); gestureZoom = null; gestureCenter = null; saveSettings(); scheduleSharpen(); }, {passive:false});
 }
 
 function attachInkHandlers(ink, page){
@@ -1352,7 +1369,7 @@ function init(){
     }
   };
   $("#exportPdfBtn").onclick = exportAnnotatedPdf;
-  const applyZoom = z => { const st = $("#readerStage").getBoundingClientRect(); zoomAt(st.left + st.width/2, st.top + st.height/2, z/100); saveSettings(); };
+  const applyZoom = z => { const st = $("#readerStage").getBoundingClientRect(); zoomAt(st.left + st.width/2, st.top + st.height/2, z/100); saveSettings(); scheduleSharpen(); };
   $("#zoomResetBtn").onclick = () => applyZoom(100);
   $("#zoomInBtn").onclick = () => applyZoom(settings.zoom * 1.25);
   $("#zoomOutBtn").onclick = () => applyZoom(settings.zoom / 1.25);
