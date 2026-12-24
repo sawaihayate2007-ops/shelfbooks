@@ -63,12 +63,18 @@ function addFolderPath(path){
 
 /* ---------------- IndexedDB ---------------- */
 const dbPromise = new Promise((resolve, reject) => {
-  const req = indexedDB.open("shelfbooks", 1);
-  req.onupgradeneeded = () => {
+  const req = indexedDB.open("shelfbooks", 2);
+  req.onupgradeneeded = e => {
     const db = req.result;
-    db.createObjectStore("books", {keyPath:"id"});
-    db.createObjectStore("files", {keyPath:"id"});
-    db.createObjectStore("annotations", {keyPath:"key"});
+    if(e.oldVersion < 1){
+      db.createObjectStore("books", {keyPath:"id"});
+      db.createObjectStore("files", {keyPath:"id"});
+      db.createObjectStore("annotations", {keyPath:"key"});
+    }
+    if(e.oldVersion < 2){
+      const store = req.transaction.objectStore("annotations");
+      if(!store.indexNames.contains("byBook")) store.createIndex("byBook", "bookId", {unique:false});
+    }
   };
   req.onsuccess = () => resolve(req.result);
   req.onerror = () => reject(req.error);
@@ -87,6 +93,7 @@ const dbGetAll = store => idb(store, "readonly", s => s.getAll());
 const dbGet = (store, key) => idb(store, "readonly", s => s.get(key));
 const dbPut = (store, val) => idb(store, "readwrite", s => s.put(val));
 const dbDelete = (store, key) => idb(store, "readwrite", s => s.delete(key));
+const dbAnnotationsByBook = bookId => idb("annotations", "readonly", s => s.index("byBook").getAll(IDBKeyRange.only(bookId)));
 
 /* ---------------- PDF.js (lazy) ---------------- */
 let pdfjsPromise = null;
@@ -302,7 +309,7 @@ function baseBook(title, kind, pageCount, cover){
 }
 async function importPdf(file){
   const buf = await file.arrayBuffer();
-  const pdf = await openPdf(new Uint8Array(buf.slice(0)));
+  const pdf = await openPdf(new Uint8Array(buf));
   const page = await pdf.getPage(1);
   const vp = page.getViewport({scale: 1});
   const canvas = document.createElement("canvas");
@@ -425,7 +432,7 @@ const reader = {
   strokes: new Map(),          // page -> [stroke]
   undoStack: [], redoStack: [],
   history: [], historyIndex: -1,
-  penActive: false, lastPenUpAt: 0,
+  penActive: false, lastPenUpAt: 0, renderTasks: new Set(),
 };
 const isRtl = () => !reader.book || reader.book.direction !== "ltr";
 function spreadMode(){
@@ -476,6 +483,9 @@ async function openReader(bookId){
   await renderSpread();
 }
 function closeReader(silent){
+  flushAllStrokes();
+  for(const t of reader.renderTasks){ try{ t.cancel(); }catch{} }
+  reader.renderTasks.clear();
   resetView();
   if(reader.pdf){ reader.pdf.destroy().catch(()=>{}); reader.pdf = null; }
   reader.objectUrls.forEach(u => URL.revokeObjectURL(u));
@@ -490,7 +500,7 @@ async function saveBookProgress(){
   if(!reader.book) return;
   reader.book.page = reader.page;
   reader.book.lastReadAt = Date.now();
-  reader.book.state = reader.page >= reader.book.pageCount ? "done" : "reading";
+  reader.book.state = Math.max(...visiblePages()) >= reader.book.pageCount ? "done" : "reading";
   await dbPut("books", reader.book);
   const i = books.findIndex(b => b.id === reader.book.id);
   if(i >= 0) books[i] = reader.book;
@@ -525,7 +535,7 @@ async function flushStrokes(page){
   }
 }
 function flushAllStrokes(){
-  for(const page of [...saveTimers.keys()]) flushStrokes(page);
+  return Promise.all([...saveTimers.keys()].map(page => flushStrokes(page)));
 }
 function saveStrokesSoon(page){
   clearTimeout(saveTimers.get(page));
@@ -541,6 +551,11 @@ function stageBox(){
     h: Math.max(200, stage.clientHeight - padY),
   };
 }
+function safeDpr(cssW, cssH, scale, maxSide = 3072, maxPixels = 6000000){
+  let dpr = Math.min(Math.min(devicePixelRatio || 1, 2) * scale, 4);
+  if(cssW > 0 && cssH > 0) dpr = Math.min(dpr, maxSide / Math.max(cssW, cssH), Math.sqrt(maxPixels / (cssW * cssH)));
+  return Math.max(0.5, dpr);
+}
 async function renderPageArt(pageNum, maxW, maxH, res = 1){
   const book = reader.book;
   const zoom = 1; // 拡大はtransform側。描画は等倍固定
@@ -548,14 +563,16 @@ async function renderPageArt(pageNum, maxW, maxH, res = 1){
     const page = await reader.pdf.getPage(pageNum);
     const base = page.getViewport({scale: 1});
     const fit = Math.min(maxW / base.width, maxH / base.height) * zoom;
-    const dpr = Math.min(Math.min(devicePixelRatio || 1, 2) * res, 4);
+    const dpr = safeDpr(base.width * fit, base.height * fit, res);
     const vp = page.getViewport({scale: fit * dpr});
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
     canvas.style.width = Math.round(base.width * fit) + "px";
     canvas.style.height = Math.round(base.height * fit) + "px";
     canvas.className = "page-art";
-    await page.render({canvasContext: canvas.getContext("2d"), viewport: vp}).promise;
+    const task = page.render({canvasContext: canvas.getContext("2d"), viewport: vp});
+    reader.renderTasks.add(task);
+    try{ await task.promise; }finally{ reader.renderTasks.delete(task); try{ page.cleanup(); }catch{} }
     return canvas;
   }
   if(book.kind === "images"){
@@ -565,6 +582,7 @@ async function renderPageArt(pageNum, maxW, maxH, res = 1){
     img.className = "page-art";
     img.alt = `${pageNum}ページ目`;
     await img.decode().catch(()=>{});
+    if(!img.naturalWidth || !img.naturalHeight){ img.style.width = Math.round(maxW) + "px"; img.style.height = Math.round(maxH) + "px"; return img; }
     const fit = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight, 1.6) * zoom;
     img.style.width = Math.round(img.naturalWidth * fit) + "px";
     img.style.height = Math.round(img.naturalHeight * fit) + "px";
@@ -584,6 +602,9 @@ async function renderPageArt(pageNum, maxW, maxH, res = 1){
 async function renderSpread(turnDir){
   if(!reader.book) return;
   const seq = ++reader.renderSeq;
+  for(const t of reader.renderTasks){ try{ t.cancel(); }catch{} }
+  reader.renderTasks.clear();
+  for(const [pn, u] of [...reader.objectUrls]) if(Math.abs(pn - reader.page) > 5){ URL.revokeObjectURL(u); reader.objectUrls.delete(pn); }
   const pages = visiblePages();
   const box = stageBox();
   const maxW = spreadMode() ? box.w / 2 : box.w;
@@ -615,7 +636,7 @@ async function renderSpread(turnDir){
     const ink = $(".ink-layer:not(.active-ink)", wrap);
     const active = $(".active-ink", wrap);
     const rect = {width: wrap.offsetWidth, height: wrap.offsetHeight};
-    const dpr = Math.min(Math.min(devicePixelRatio || 1, 2) * view.scale, 4);
+    const dpr = safeDpr(rect.width, rect.height, view.scale);
     for(const c of [ink, active]){
       c.width = Math.round(rect.width * dpr);
       c.height = Math.round(rect.height * dpr);
@@ -655,6 +676,8 @@ function updateReaderChrome(){
     right.textContent = "›"; right.setAttribute("aria-label", "次のページへ");
   }
   $("#readerFooter").style.flexDirection = isRtl() ? "row-reverse" : "row";
+  $("#prevBtn").textContent = isRtl() ? "前へ ›" : "‹ 前へ";
+  $("#nextBtn").textContent = isRtl() ? "‹ 次へ" : "次へ ›";
   const marked = (book.bookmarks || []).some(bm => pages.includes(bm.page));
   const btn = $("#bookmarkBtn");
   btn.textContent = marked ? "★ しおり" : "☆ しおり";
@@ -678,8 +701,9 @@ async function goToPage(page, turnDir, fromHistory){
   resetView();
   await renderSpread(dir);
 }
-const goNext = () => goToPage(reader.page + pageStep(), "next");
-const goPrev = () => goToPage(reader.page - pageStep(), "prev");
+function maxPageStart(){ const t = reader.book ? reader.book.pageCount : 1; return spreadMode() ? Math.max(1, t - 1) : t; }
+const goNext = () => { if(reader.page < maxPageStart()) goToPage(Math.min(reader.page + pageStep(), maxPageStart()), "next"); };
+const goPrev = () => { if(reader.page > 1) goToPage(Math.max(reader.page - pageStep(), 1), "prev"); };
 /* 画面の左右どちらが「次」かは開き方向で決まる */
 function turnFromSide(side){ // side: "left" | "right"
   const nextSide = isRtl() ? "left" : "right";
@@ -727,6 +751,20 @@ function drawStroke(ctx, stroke, w, h){
     ctx.beginPath();
     ctx.arc(pts[0].x * w, pts[0].y * h, widthAt(pts[0]) / 2, 0, Math.PI * 2);
     ctx.fill(); ctx.restore(); return;
+  }
+  if(stroke.tool === "highlighter"){
+    // 蛍光ペンは太さ一定。1回で描かないと継ぎ目が二重塗りで濃くなる
+    ctx.beginPath();
+    ctx.lineWidth = widthAt(pts[0]);
+    ctx.moveTo(pts[0].x * w, pts[0].y * h);
+    for(let i = 1; i < pts.length; i++){
+      const a = pts[i - 1], b = pts[i];
+      ctx.quadraticCurveTo(a.x * w, a.y * h, (a.x + b.x) / 2 * w, (a.y + b.y) / 2 * h);
+    }
+    const last = pts[pts.length - 1];
+    ctx.lineTo(last.x * w, last.y * h);
+    ctx.stroke();
+    ctx.restore(); return;
   }
   // 中点を通る二次ベジェで滑らかに。筆圧は区間ごとに太さを変える。
   for(let i = 1; i < pts.length; i++){
@@ -779,8 +817,11 @@ function drawActiveStroke(active, stroke){
 function pushUndo(page, before){
   // ストロークは不変として扱い、配列の参照コピーだけ持つ（深いコピーは重い）
   reader.undoStack.push({page, before, after: [...(reader.strokes.get(page) || [])]});
-  const totalPoints = () => reader.undoStack.reduce((n, it) =>
-    n + it.after.reduce((m, s) => m + s.points.length, 0), 0);
+  const totalPoints = () => {
+    const seen = new Set(); let n = 0;
+    for(const it of reader.undoStack) for(const st of it.after) if(!seen.has(st)){ seen.add(st); n += st.points.length; }
+    return n;
+  };
   while(reader.undoStack.length > 30 || totalPoints() > 200000) reader.undoStack.shift();
   reader.redoStack = [];
   syncUndoButtons();
@@ -910,11 +951,11 @@ function scheduleSharpen(){
     for(const wrap of $$("#spread .page")){
       const pageNum = Number(wrap.dataset.page);
       // 線の面も拡大率に合わせて細かくする（表示サイズは変えない）
-      const rect = wrap.getBoundingClientRect();
-      const dpr = Math.min(Math.min(devicePixelRatio || 1, 2) * view.scale, 4);
+      const cssW = wrap.offsetWidth, cssH = wrap.offsetHeight;
       for(const c of $$(".ink-layer", wrap)){
-        c.width = Math.round(rect.width / view.scale * dpr);
-        c.height = Math.round(rect.height / view.scale * dpr);
+        const dpr = safeDpr(cssW, cssH, c.classList.contains("active-ink") ? Math.min(view.scale, 2) : view.scale);
+        c.width = Math.round(cssW * dpr);
+        c.height = Math.round(cssH * dpr);
       }
       redrawPage(pageNum);
       const old = $(".page-art", wrap);
@@ -923,6 +964,7 @@ function scheduleSharpen(){
       const art = await renderPageArt(pageNum, maxW, box.h, Math.min(view.scale, 4));
       if(seq !== reader.renderSeq) return;
       art.style.width = old.style.width; art.style.height = old.style.height;
+      if(old.tagName === "CANVAS"){ old.width = 0; old.height = 0; }
       old.replaceWith(art);
     }
   }, 350);
@@ -932,8 +974,18 @@ function attachStageGestures(){
   const stage = $("#readerStage");
   const spread = $("#spread");
   const pts = new Map();
-  cancelStageGestures = () => { pts.clear(); pan = null; pinch = null; };
   let pinch = null, pan = null, justPinchedUntil = 0;
+  let touchPan = null, touchMid = null, gZoom = null;
+  let tapTimer = null, tapToken = 0, gestureStartView = null, gestureStartAt = 0;
+  const clearPendingTap = () => { clearTimeout(tapTimer); tapTimer = null; tapToken++; lastTapAt = 0; };
+  cancelStageGestures = (rollback = false) => {
+    clearPendingTap();
+    if(rollback && gestureStartView && Date.now() - gestureStartAt < 300){
+      Object.assign(view, gestureStartView); applyView(false);
+    }
+    pts.clear(); pan = null; pinch = null; touchPan = null; touchMid = null; gZoom = null;
+    gestureStartView = null;
+  };
 
   const dist2 = () => { const [a,b] = [...pts.values()]; return Math.hypot(a.x-b.x, a.y-b.y); };
   const center2 = () => { const [a,b] = [...pts.values()]; return {x:(a.x+b.x)/2, y:(a.y+b.y)/2}; };
@@ -942,8 +994,9 @@ function attachStageGestures(){
     if(canDraw(e)) return;   // 描く入力はink層が受ける
     if(reader.penActive || isPalm(e)) return;            // 書き込み中の手のひらは無視
     if(e.target.closest("button")) return;
-    for(const [id,p] of pts) if(Date.now() - p.t > 3000) pts.delete(id);
-    pts.set(e.pointerId, {x:e.clientX, y:e.clientY, sx:e.clientX, sy:e.clientY, t:Date.now()});
+    for(const [id,p] of pts) if(Date.now() - (p.lastAt || p.t) > 30000) pts.delete(id);
+    if(pts.size === 0){ gestureStartView = {...view}; gestureStartAt = Date.now(); }
+    pts.set(e.pointerId, {x:e.clientX, y:e.clientY, sx:e.clientX, sy:e.clientY, t:Date.now(), lastAt:Date.now()});
     try{ stage.setPointerCapture(e.pointerId); }catch{}
     if(pts.size === 2){
       const sr0 = stage.getBoundingClientRect(), c0 = center2();
@@ -958,7 +1011,7 @@ function attachStageGestures(){
   stage.addEventListener("pointermove", e => {
     if(!pts.has(e.pointerId)) return;
     const p = pts.get(e.pointerId);
-    p.x = e.clientX; p.y = e.clientY;
+    p.x = e.clientX; p.y = e.clientY; p.lastAt = Date.now();
     if(pinch && pts.size === 2){
       e.preventDefault();
       const sr = stage.getBoundingClientRect(), c = center2();
@@ -969,7 +1022,7 @@ function attachStageGestures(){
       applyView(false);
       return;
     }
-    if(pan && pts.size === 1 && view.scale > 1){
+    if(pan && pts.size === 1 && view.scale > 1 && e.pointerType !== "touch"){
       const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
       if(Math.abs(dx) + Math.abs(dy) > 6) pan.moved = true;
       if(pan.moved){ view.tx = pan.tx + dx; view.ty = pan.ty + dy; applyView(); }
@@ -992,14 +1045,18 @@ function attachStageGestures(){
     if(Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 350){
       const now = Date.now();
       if(now - lastTapAt < 320){
+        clearPendingTap();
         if(view.scale > 1) resetView(); else zoomAt(e.clientX, e.clientY, 2);
         saveSettings(); scheduleSharpen();
         lastTapAt = 0; return;
       }
       lastTapAt = now;
       const rel = e.clientX / innerWidth;
-      setTimeout(() => {
-        if(!lastTapAt) return;
+      const token = ++tapToken;
+      clearTimeout(tapTimer);
+      tapTimer = setTimeout(() => {
+        if(token !== tapToken || reader.penActive) return;
+        lastTapAt = 0;
         if(view.scale <= 1.02 && rel < 0.22) turnFromSide("left");
         else if(view.scale <= 1.02 && rel > 0.78) turnFromSide("right");
         else $("#reader").classList.toggle("chrome-hidden");
@@ -1009,8 +1066,8 @@ function attachStageGestures(){
   stage.addEventListener("pointerup", finish);
   stage.addEventListener("pointercancel", finish);
   // iOS Safari: ページ自体のピンチ拡大を止め、アプリの拡大に振り替える
-  let touchPan = null, touchMid = null;
   stage.addEventListener("touchstart", e => {
+    if([...e.touches].some(t => t.touchType === "stylus")){ touchPan = null; return; }
     if(e.target.closest("button")){ touchPan = null; return; }
     if(e.touches.length === 1 && view.scale > 1 && !reader.penActive){
       const t = e.touches[0];
@@ -1033,7 +1090,6 @@ function attachStageGestures(){
   }, {passive:false});
   stage.addEventListener("touchend", () => { touchPan = null; }, {passive:true});
   stage.addEventListener("touchcancel", () => { touchPan = null; }, {passive:true});
-  let gZoom = null;
   stage.addEventListener("gesturestart", e => {
     e.preventDefault();
     const m = touchMid || {x: e.clientX, y: e.clientY};
@@ -1053,7 +1109,8 @@ function attachStageGestures(){
     if(view.scale <= 1.001){ view.scale = 1; view.tx = 0; view.ty = 0; }
     applyView(false);
   }, {passive:false});
-  stage.addEventListener("gestureend", e => { e.preventDefault(); gZoom = null; touchMid = null; applyView(); pts.clear(); pan = null; pinch = null; justPinchedUntil = Date.now() + 300; scheduleSharpen(); }, {passive:false});
+  stage.addEventListener("gestureend", e => { e.preventDefault(); const wasZoom = !!gZoom; gZoom = null; touchMid = null; if(wasZoom){ applyView(); justPinchedUntil = Date.now() + 300; scheduleSharpen(); } }, {passive:false});
+  stage.addEventListener("lostpointercapture", e => { pts.delete(e.pointerId); });
 }
 
 function attachInkHandlers(ink, page){
@@ -1067,7 +1124,7 @@ function attachInkHandlers(ink, page){
       reader.penActive = e.pointerType === "pen";
       // ペンが絶対優先: 手のひらが先に触れて始まったtouchジェスチャは破棄する
       // （ページ送りはtouch終了時に確定するので、ここで消せば元位置のまま）
-      cancelStageGestures();
+      cancelStageGestures(true);
       const strokes = reader.strokes.get(page) || [];
       if(!reader.strokes.has(page)) reader.strokes.set(page, strokes);
       const before = [...strokes];
@@ -1117,7 +1174,7 @@ function attachInkHandlers(ink, page){
       drawActiveStroke(ink, ink._drawing.stroke);
       return;
     }
-    if(ink._erasing && (e.pointerType === "pen" || canDraw(e))){
+    if(ink._erasing && e.pointerId === ink._erasing.pointerId){
       eraseAt(e, ink, page);
       return;
     }
@@ -1129,7 +1186,7 @@ function attachInkHandlers(ink, page){
       redrawPage(page); // 確定層へ移し、描きかけ層を消す
       flushStrokes(page);
     }
-    if(ink._erasing){
+    if(ink._erasing && e.pointerId === ink._erasing.pointerId){
       if(ink._eraseChanged){ pushUndo(page, ink._erasing.before); flushStrokes(page); }
       ink._erasing = null; ink._eraseChanged = false;
     }
@@ -1211,8 +1268,8 @@ async function showTocPanel(){
       ).join("") + `</div>`
     : `<p style="color:var(--muted)">まだしおりがありません。上の「☆ しおり」で付けられます。</p>`);
   // 書き込みのあるページ一覧
-  const all = await dbGetAll("annotations");
-  const inkPages = all.filter(r => r.bookId === book.id && r.strokes.length).map(r => r.page).sort((a,b)=>a-b);
+  const all = await dbAnnotationsByBook(book.id);
+  const inkPages = all.filter(r => r.strokes.length).map(r => r.page).sort((a,b)=>a-b);
   const inkHtml = `<h3>書き込みのあるページ</h3>` + (inkPages.length
     ? `<div class="panel-list">` + inkPages.map(p => `<button data-goto="${p}"><span>${p}ページ</span><span>›</span></button>`).join("") + `</div>`
     : `<p style="color:var(--muted)">まだ書き込みがありません。</p>`);
@@ -1284,8 +1341,9 @@ async function exportAnnotatedPdf(){
   toast("書き込み入りPDFを作っています…");
   try{
     const {PDFDocument, rgb} = PDFLib;
-    const all = await dbGetAll("annotations");
-    const byPage = new Map(all.filter(r => r.bookId === book.id).map(r => [r.page, r.strokes]));
+    await flushAllStrokes();
+    const all = await dbAnnotationsByBook(book.id);
+    const byPage = new Map(all.map(r => [r.page, r.strokes]));
     let doc;
     if(book.kind === "pdf"){
       const rec = await dbGet("files", book.id);
@@ -1328,6 +1386,7 @@ async function exportAnnotatedPdf(){
             start: {x: a.x * width, y: (1 - a.y) * height},
             end: {x: b.x * width, y: (1 - b.y) * height},
             thickness: thickness * p, color: rgb(c.r, c.g, c.b), opacity,
+            lineCap: PDFLib.LineCapStyle ? PDFLib.LineCapStyle.Round : undefined,
           });
         }
       }
@@ -1400,13 +1459,27 @@ function initTimer(){
   };
 }
 function init(){
+  if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{});
   $("#sortSelect").value = settings.sort;
   $("#updateBtn").onclick = async () => {
     const btn = $("#updateBtn"); btn.disabled = true; btn.textContent = "更新中…";
     try{
       if("serviceWorker" in navigator){
         const reg = await navigator.serviceWorker.getRegistration();
-        if(reg) await reg.update();
+        if(reg){
+          await reg.update();
+          const sw = reg.installing || reg.waiting;
+          if(sw){
+            btn.textContent = "新しい版を待っています…";
+            await new Promise(res => {
+              const to = setTimeout(res, 8000);
+              const check = () => { if(reg.waiting || sw.state === "installed" || sw.state === "activated"){ clearTimeout(to); res(); } };
+              sw.addEventListener("statechange", check); check();
+            });
+            if(reg.waiting) reg.waiting.postMessage({type: "SKIP_WAITING"});
+            return; // controllerchangeで再読み込みされる
+          }
+        }
       }
     }catch{}
     location.reload();
@@ -1452,8 +1525,8 @@ function init(){
     if(!book || !confirm(`「${book.title}」を本棚から削除しますか？書き込みも消えます。`)) return;
     await dbDelete("books", book.id);
     await dbDelete("files", book.id);
-    const all = await dbGetAll("annotations");
-    for(const r of all.filter(r => r.bookId === book.id)) await dbDelete("annotations", r.key);
+    const all = await dbAnnotationsByBook(book.id);
+    for(const r of all) await dbDelete("annotations", r.key);
     $("#editDialog").close();
     refreshBooks();
   };
@@ -1467,9 +1540,11 @@ function init(){
   $("#readerMenu").addEventListener("click", () => { $("#readerMenu").hidden = true; });
   initTimer();
   for(const [id, side] of [["#edgeLeft","left"],["#edgeRight","right"]]){
-    const b = $(id);
-    b.addEventListener("pointerup", e => { e.preventDefault(); turnFromSide(side); });
-    b.onclick = e => e.preventDefault();
+    const b = $(id); let downId = null;
+    b.addEventListener("pointerdown", e => { downId = e.pointerId; e.stopPropagation(); });
+    b.addEventListener("pointerup", e => { e.preventDefault(); e.stopPropagation(); if(e.pointerId === downId) turnFromSide(side); downId = null; });
+    b.addEventListener("pointercancel", () => { downId = null; });
+    b.onclick = e => { e.preventDefault(); if(e.detail === 0) turnFromSide(side); };
   }
   $("#prevBtn").onclick = goPrev;
   $("#nextBtn").onclick = goNext;
@@ -1540,6 +1615,7 @@ function init(){
         bar.style.transform = "none";
       }
     });
+    handle.addEventListener("pointercancel", () => { drag = null; });
     handle.addEventListener("pointerup", () => {
       if(drag && !drag.moved) bar.classList.toggle("collapsed");
       if(drag && drag.moved){
@@ -1550,7 +1626,7 @@ function init(){
     try{
       if(localStorage.getItem("shelfbooks-inkbar-orient") === "horizontal") bar.classList.add("horizontal");
       const pos = JSON.parse(localStorage.getItem("shelfbooks-inkbar-pos") || "null");
-      if(pos && pos.left){ bar.style.left = pos.left; bar.style.top = pos.top; bar.style.right = "auto"; bar.style.transform = "none"; }
+      if(pos && pos.left){ bar.style.left = clamp(parseFloat(pos.left) || 0, 0, innerWidth - 60) + "px"; bar.style.top = clamp(parseFloat(pos.top) || 0, 0, innerHeight - 60) + "px"; bar.style.right = "auto"; bar.style.transform = "none"; }
     }catch{}
     $("#inkOrient").onclick = () => {
       const horiz = bar.classList.toggle("horizontal");
