@@ -223,3 +223,6 @@ dialog label{display:grid;gap:.35rem;font-weight:600;font-size:.9rem}
 .app-version{font-size:.72rem;opacity:.65;white-space:nowrap}
 
 #readerStage{touch-action:none}
+
+.folder-toggle{width:1.4rem;flex:none;padding:.2rem 0;color:var(--muted);font-size:1rem;line-height:1}
+.folder-toggle-spacer{width:1.4rem;flex:none}

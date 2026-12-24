@@ -176,18 +176,36 @@ function renderShelf(){
   $("#countReading").textContent = books.filter(b => b.lastReadAt).length || "";
   $("#countBookmarked").textContent = books.filter(b => (b.bookmarks||[]).length).length || "";
   $$(".sidebar > button").forEach(btn => btn.classList.toggle("active", btn.dataset.filter === filter));
-  $("#folderList").innerHTML = allFolderPaths().map(path => {
+  const allPaths = allFolderPaths();
+  const collapsed = new Set(settings.collapsedFolders || []);
+  const isHidden = path => {
+    const parts = path.split("/");
+    for(let i = 1; i < parts.length; i++) if(collapsed.has(parts.slice(0, i).join("/"))) return true;
+    return false;
+  };
+  $("#folderList").innerHTML = allPaths.filter(p => !isHidden(p)).map(path => {
     const depth = path.split("/").length - 1;
     const leaf = path.split("/").pop();
     const count = books.filter(b => inFolder(b.folder, path)).length;
+    const hasChild = allPaths.some(p => p.startsWith(path + "/"));
+    const isCollapsed = collapsed.has(path);
     return `<div class="folder-row" style="--depth:${depth}">
-      <button data-folder="${escapeHtml(path)}" class="${filter === "folder:"+path ? "active" : ""}" title="${escapeHtml(path)}">${depth ? "↳ " : ""}${escapeHtml(leaf)} <span>${count || ""}</span></button>
+      ${hasChild ? `<button class="folder-toggle" data-toggle-folder="${escapeHtml(path)}" aria-label="${escapeHtml(path)}を${isCollapsed ? "開く" : "畳む"}">${isCollapsed ? "›" : "⌄"}</button>` : `<span class="folder-toggle-spacer"></span>`}
+      <button data-folder="${escapeHtml(path)}" class="${filter === "folder:"+path ? "active" : ""}" title="${escapeHtml(path)}">${escapeHtml(leaf)} <span>${count || ""}</span></button>
       <button class="folder-add" data-add-child="${escapeHtml(path)}" title="${escapeHtml(path)}の中にフォルダを作る" aria-label="${escapeHtml(path)}の中にフォルダを作る">＋</button>
       <button class="folder-add" data-rename-folder="${escapeHtml(path)}" title="名前変更・移動" aria-label="${escapeHtml(path)}の名前変更・移動">✎</button>
       <button class="folder-add" data-delete-folder="${escapeHtml(path)}" title="フォルダを削除" aria-label="${escapeHtml(path)}を削除">🗑</button>
     </div>`;
   }).join("");
   $$("#folderList [data-folder]").forEach(btn => btn.onclick = () => { filter = "folder:" + btn.dataset.folder; renderShelf(); });
+  $$("#folderList [data-toggle-folder]").forEach(btn => btn.onclick = () => {
+    const set = new Set(settings.collapsedFolders || []);
+    if(set.has(btn.dataset.toggleFolder)) set.delete(btn.dataset.toggleFolder);
+    else set.add(btn.dataset.toggleFolder);
+    settings.collapsedFolders = [...set];
+    saveSettings();
+    renderShelf();
+  });
   $$("#folderList [data-add-child]").forEach(btn => btn.onclick = () => {
     const parent = btn.dataset.addChild;
     const name = prompt(`「${parent}」の中に作るフォルダ名（「2025/前期」のように / でさらに深くもできる）`);
