@@ -844,7 +844,12 @@ function restoreAnchor(stage, a){
 }
 const view = {scale: 1, tx: 0, ty: 0};
 function applyView(){
-  const spread = $("#spread");
+  const spread = $("#spread"), stage = $("#readerStage");
+  if(view.scale > 1){
+    const w = spread.offsetWidth * view.scale, h = spread.offsetHeight * view.scale;
+    view.tx = clamp(view.tx, Math.min(0, stage.clientWidth - w), 0);
+    view.ty = clamp(view.ty, Math.min(0, stage.clientHeight - h), 0);
+  }
   spread.style.transformOrigin = "0 0";
   spread.style.transform = `translate(${view.tx}px, ${view.ty}px) scale(${view.scale})`;
   settings.zoom = Math.round(view.scale * 100);
@@ -873,7 +878,7 @@ function scheduleSharpen(){
       const pageNum = Number(wrap.dataset.page);
       const old = $(".page-art", wrap);
       if(!old) continue;
-      const art = await renderPageArt(pageNum, maxW, box.h, Math.min(view.scale, 3));
+      const art = await renderPageArt(pageNum, maxW, box.h, Math.min(view.scale, 4));
       art.style.width = old.style.width; art.style.height = old.style.height;
       old.replaceWith(art);
     }
@@ -984,7 +989,7 @@ function attachInkHandlers(ink, page){
       }
       const stroke = {
         id: uid(), tool: settings.tool, color: settings.color,
-        width: settings.inkWidth * 2.2, // ページ幅1000に対する太さ
+        width: settings.inkWidth * 2.2 / view.scale, // 拡大しても画面上の太さが同じになるよう割る
         points: [pointFromEvent(e, ink)],
       };
       strokes.push(stroke);
