@@ -1950,11 +1950,36 @@ document.addEventListener("DOMContentLoaded", init);
     }
     return out;
   };
+  // 状態記録（2026-12-25本人承認）: ボタンを押して出てきた小さい画面（目次・しおり等）や
+  // 選択中タブ、開いているパネル、内側スクロールを記録し、場所を見るでその状態まで戻す。
+  // 本の題名など利用者データは含めない（画面・パネルの名前だけ）。
+  const FILTER_NAMES = {all: "すべての本", unread: "未読", reading: "読書中・履歴", bookmarked: "しおり付き"};
+  const captureState = () => {
+    const panel = document.querySelector("#readerPanel");
+    const menu = document.querySelector("#readerMenu");
+    const dialog = document.querySelector("#editDialog");
+    const overlay = (panel && !panel.hidden) ? (document.querySelector("#panelTitle")?.textContent || "").trim()
+      : (menu && !menu.hidden) ? "その他の操作"
+      : (dialog && dialog.open) ? "本の設定" : "";
+    const activeFilter = document.querySelector(".sidebar > button.active")?.dataset.filter || "";
+    const expanded = [];
+    if(!document.querySelector("#reader")?.hidden){
+      if(!document.querySelector("#toolBar")?.hidden) expanded.push("ツールバー");
+      if(!document.querySelector("#inkBar")?.hidden) expanded.push("ペンケース");
+    }
+    const innerScroll = [];
+    for(const [id, sel] of [["readerPanel", "#readerPanel"], ["sidebar", ".sidebar"], ["toolBar", "#toolBar"], ["inkBar", "#inkBar"]]){
+      const el = document.querySelector(sel);
+      if(el && (el.scrollLeft || el.scrollTop)) innerScroll.push({id, x: Math.round(el.scrollLeft), y: Math.round(el.scrollTop)});
+    }
+    return {overlay, tab: FILTER_NAMES[activeFilter] || "", expanded, innerScroll};
+  };
   const send = requestId => {
     if(!parentTarget) return;
     window.parent.postMessage({
       type: "mockup-lite:components", protocol: 1, requestId: requestId ?? null,
       app: appInfo(), viewport: {width: innerWidth, height: innerHeight}, components: collect(),
+      state: captureState(),
     }, parentTarget);
   };
   // 画面移動（2026-12-25本人承認）: 要望の場所を見るため、本棚／読書の移動と
@@ -1964,16 +1989,68 @@ document.addEventListener("DOMContentLoaded", init);
     const reply = ok => window.parent.postMessage({
       type: "mockup-lite:navigated", protocol: 1,
       requestId: typeof d.requestId === "string" ? d.requestId : null,
-      ok, screen: appInfo().screen,
+      ok, screen: appInfo().screen, state: captureState(),
     }, parentTarget);
     const num = v => (typeof v === "number" && Number.isFinite(v)) ? Math.max(0, v) : 0;
+    const want = (d.state && typeof d.state === "object") ? d.state : null;
+    const restoreInnerScroll = () => {
+      if(!want || !Array.isArray(want.innerScroll)) return;
+      const sels = {readerPanel: "#readerPanel", sidebar: ".sidebar", toolBar: "#toolBar", inkBar: "#inkBar"};
+      for(const item of want.innerScroll){
+        const el = item && sels[item.id] ? document.querySelector(sels[item.id]) : null;
+        if(el){ el.scrollLeft = num(item.x); el.scrollTop = num(item.y); }
+      }
+    };
+    // 戻せたかを正直に判定する: 画面と、指定があれば小さい画面・タブが一致した時だけ成功
+    const judge = () => {
+      if(appInfo().screen !== d.screen) return false;
+      if(!want) return true;
+      const now = captureState();
+      if(typeof want.overlay === "string" && want.overlay !== now.overlay) return false;
+      if(typeof want.tab === "string" && want.tab && d.screen === "本棚" && want.tab !== now.tab) return false;
+      return true;
+    };
+    const finish = () => { restoreInnerScroll(); reply(judge()); };
+    const closeOverlays = () => {
+      const panel = document.querySelector("#readerPanel"); if(panel) panel.hidden = true;
+      const menu = document.querySelector("#readerMenu"); if(menu) menu.hidden = true;
+    };
     if(d.screen === "本棚"){
       if(!document.querySelector("#reader")?.hidden){
         document.querySelector("#closeReaderBtn")?.click(); // 既存の「← 本棚」と同じ経路
       }
-      requestAnimationFrame(() => { scrollTo(num(d.scrollX), num(d.scrollY)); reply(appInfo().screen === "本棚"); });
+      closeOverlays();
+      if(want && typeof want.tab === "string" && want.tab){
+        const key = Object.keys(FILTER_NAMES).find(k => FILTER_NAMES[k] === want.tab);
+        if(key) document.querySelector(`.sidebar > button[data-filter="${key}"]`)?.click();
+      }
+      // 本の設定は、どの本か特定できないため開けない（judgeで不一致になりok:false）
+      requestAnimationFrame(() => { scrollTo(num(d.scrollX), num(d.scrollY)); finish(); });
     }else if(d.screen === "読書"){
-      reply(appInfo().screen === "読書"); // 読書中はスクロール位置を持たない
+      if(appInfo().screen !== "読書"){ reply(false); return; } // 本を特定できないため本棚からは開けない
+      const overlayBtn = {
+        "目次・しおり": "#tocBtn", "ページ一覧": "#thumbBtn", "本文検索": "#textSearchBtn",
+        "表示・書き込み設定": "#readerSettingsBtn", "表示設定": "#readerSettingsBtn", "設定": "#readerSettingsBtn",
+      }[want?.overlay];
+      if(want && Array.isArray(want.expanded)){
+        if(want.expanded.includes("ペンケース") && document.querySelector("#inkBar")?.hidden){
+          document.querySelector("#toolCollapseBtn")?.click();
+        }else if(want.expanded.includes("ツールバー") && document.querySelector("#toolBar")?.hidden){
+          document.querySelector("#toolHandle")?.click();
+        }
+      }
+      if(overlayBtn){
+        closeOverlays();
+        document.querySelector(overlayBtn)?.click(); // 既存の開く経路（目次などは非同期で中身が入る）
+        setTimeout(finish, 600);
+      }else if(want?.overlay === "その他の操作"){
+        const panel = document.querySelector("#readerPanel"); if(panel) panel.hidden = true;
+        const menu = document.querySelector("#readerMenu"); if(menu) menu.hidden = false;
+        requestAnimationFrame(finish);
+      }else{
+        if(want && typeof want.overlay === "string" && want.overlay === "") closeOverlays();
+        requestAnimationFrame(finish);
+      }
     }else{
       reply(false);
     }
