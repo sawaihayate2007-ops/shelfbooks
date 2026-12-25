@@ -113,8 +113,8 @@ dialog label{display:grid;gap:.35rem;font-weight:600;font-size:.9rem}
 #reader{position:fixed;inset:0;z-index:50;background:#17110c;color:#f3e7cf;overflow:hidden;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 #readerStage{position:absolute;inset:0;overflow:hidden;overscroll-behavior:contain;touch-action:none}
 #spread{
-  min-height:100%;display:flex;align-items:center;justify-content:center;gap:2px;
-  padding:64px 130px 76px 54px;transform-origin:center center;
+  position:absolute;left:0;top:0;display:flex;align-items:center;justify-content:center;gap:2px;
+  padding:0;transform-origin:0 0;
 }
 #spread.rtl{flex-direction:row-reverse}
 .page{
@@ -204,7 +204,6 @@ dialog label{display:grid;gap:.35rem;font-weight:600;font-size:.9rem}
   #folderList{display:flex;gap:.35rem}
   .brand p{display:none}
   .search input{width:7rem}
-  #spread{padding:58px 120px 70px 50px}
   #inkBar{right:60px}
   #inkStatus{display:none}
   .reader-chrome{gap:.35rem;padding:.45rem}

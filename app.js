@@ -642,6 +642,7 @@ async function renderSpread(turnDir){
     frag.appendChild(wrap);
   }
   spread.replaceChildren(frag);
+  applyView(true);
   // ink layers sized to the rendered page
   for(const wrap of $$(".page", spread)){
     const pageNum = Number(wrap.dataset.page);
@@ -903,42 +904,28 @@ function eraserDistanceToStroke(from, to, stroke, aspect){
   return best;
 }
 
-const touchGestures = new Map(); // pointerId -> {x,y,t,type}
-let pinchStart = null;
-let lastTapAt = 0;
-
-
 /* 指の操作はページの上だけでなく画面全体（stage）で受ける。
    ページ上だけで受けると、指が余白にかかった瞬間にピンチが始まらない。
-   iOS Safariのgestureイベントも併用し、ページ自体の拡大は止める。 */
-
-/* 拡大の中心保持: 画面上の点が「どのページの何割の位置か」を覚え、
-   描き直した後に同じ点が同じ画面位置に来るようスクロールを合わせる。
-   中央寄せレイアウトではスクロール量の倍率換算だけだとずれる。 */
-function captureAnchor(stage, clientX, clientY){
-  for(const wrap of $$("#spread .page")){
-    const r = wrap.getBoundingClientRect();
-    if(clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom){
-      return {page: wrap.dataset.page, fx: (clientX - r.left) / r.width, fy: (clientY - r.top) / r.height, x: clientX, y: clientY};
-    }
-  }
-  return null;
-}
-function restoreAnchor(stage, a){
-  if(!a) return;
-  const wrap = $(`#spread .page[data-page="${a.page}"]`);
-  if(!wrap) return;
-  const r = wrap.getBoundingClientRect();
-  stage.scrollLeft += (r.left + a.fx * r.width) - a.x;
-  stage.scrollTop += (r.top + a.fy * r.height) - a.y;
-}
+   拡大・一本指移動・スワイプ・タップは Pointer Events の単一状態機械で扱い、
+   iOS Safari の gesture/touchmove はブラウザ標準の拡大・スクロール抑止だけに使う。 */
 const view = {scale: 1, tx: 0, ty: 0};
+const isZoomed = () => view.scale > 1.02;
 function applyView(clampEdges = true){
   const spread = $("#spread"), stage = $("#readerStage");
-  if(clampEdges && view.scale > 1){
-    const w = spread.offsetWidth * view.scale, h = spread.offsetHeight * view.scale;
-    view.tx = clamp(view.tx, Math.min(0, stage.clientWidth - w), 0);
-    view.ty = clamp(view.ty, Math.min(0, stage.clientHeight - h), 0);
+  const cw = spread.offsetWidth, ch = spread.offsetHeight;
+  const sw = stage.clientWidth, sh = stage.clientHeight;
+  if(view.scale <= 1.001){
+    view.scale = 1;
+    view.tx = cw > 0 ? Math.round((sw - cw) / 2) : 0;
+    view.ty = ch > 0 ? Math.round((sh - ch) / 2) : 0;
+  }else if(clampEdges && cw > 0 && ch > 0){
+    const w = cw * view.scale, h = ch * view.scale;
+    const padX = Math.min(40, Math.floor(sw * 0.08));
+    const padY = Math.min(40, Math.floor(sh * 0.08));
+    if(w <= sw - padX * 2) view.tx = (sw - w) / 2;
+    else view.tx = clamp(view.tx, sw - w - padX, padX);
+    if(h <= sh - padY * 2) view.ty = (sh - h) / 2;
+    else view.ty = clamp(view.ty, sh - h - padY, padY);
   }
   spread.style.transformOrigin = "0 0";
   spread.style.transform = `translate(${view.tx}px, ${view.ty}px) scale(${view.scale})`;
@@ -953,10 +940,9 @@ function zoomAt(clientX, clientY, newScale, clampEdges = true){
   view.tx = x - (x - view.tx) * k;
   view.ty = y - (y - view.ty) * k;
   view.scale = newScale;
-  if(view.scale <= 1.001){ view.scale = 1; view.tx = 0; view.ty = 0; }
   applyView(clampEdges);
 }
-function resetView(){ view.scale = 1; view.tx = 0; view.ty = 0; applyView(); }
+function resetView(){ view.scale = 1; view.tx = 0; view.ty = 0; applyView(true); }
 let sharpenTimer = null;
 function scheduleSharpen(){
   clearTimeout(sharpenTimer);
@@ -990,18 +976,18 @@ function scheduleSharpen(){
 let cancelStageGestures = () => {};
 function attachStageGestures(){
   const stage = $("#readerStage");
-  const spread = $("#spread");
   const pts = new Map();
+  let mode = "idle"; // idle | pan | pinch | swipe
   let pinch = null, pan = null, justPinchedUntil = 0;
-  let touchPan = null, touchMid = null, gZoom = null;
-  let tapTimer = null, tapToken = 0, gestureStartView = null, gestureStartAt = 0;
+  let tapTimer = null, tapToken = 0, lastTapAt = 0, lastTapX = 0, lastTapY = 0;
+  let gestureStartView = null, gestureStartAt = 0;
   const clearPendingTap = () => { clearTimeout(tapTimer); tapTimer = null; tapToken++; lastTapAt = 0; };
   cancelStageGestures = (rollback = false) => {
     clearPendingTap();
     if(rollback && gestureStartView && Date.now() - gestureStartAt < 300){
-      Object.assign(view, gestureStartView); applyView(false);
+      Object.assign(view, gestureStartView); applyView(true);
     }
-    pts.clear(); pan = null; pinch = null; touchPan = null; touchMid = null; gZoom = null;
+    pts.clear(); mode = "idle"; pan = null; pinch = null;
     gestureStartView = null;
   };
 
@@ -1017,118 +1003,121 @@ function attachStageGestures(){
     pts.set(e.pointerId, {x:e.clientX, y:e.clientY, sx:e.clientX, sy:e.clientY, t:Date.now(), lastAt:Date.now()});
     try{ stage.setPointerCapture(e.pointerId); }catch{}
     if(pts.size === 2){
+      clearPendingTap();
       const sr0 = stage.getBoundingClientRect(), c0 = center2();
+      mode = "pinch";
       pinch = {dist: Math.max(10, dist2()), scale: view.scale,
                wx: (c0.x - sr0.left - view.tx) / view.scale,
                wy: (c0.y - sr0.top - view.ty) / view.scale};
       pan = null;
     }else if(pts.size === 1){
-      pan = {x:e.clientX, y:e.clientY, tx:view.tx, ty:view.ty, moved:false};
+      if(isZoomed()){
+        mode = "pan";
+        pan = {pointerId: e.pointerId, x:e.clientX, y:e.clientY, tx:view.tx, ty:view.ty, moved:false};
+      }else{
+        mode = "swipe";
+        pan = null;
+      }
     }
   });
   stage.addEventListener("pointermove", e => {
     if(!pts.has(e.pointerId)) return;
     const p = pts.get(e.pointerId);
     p.x = e.clientX; p.y = e.clientY; p.lastAt = Date.now();
-    if(pinch && pts.size === 2){
+    if(mode === "pinch" && pinch && pts.size === 2){
       e.preventDefault();
       const sr = stage.getBoundingClientRect(), c = center2();
-      view.scale = clamp(pinch.scale * dist2() / pinch.dist, 1, 5);
+      const nextScale = clamp(pinch.scale * dist2() / pinch.dist, 1, 5);
+      view.scale = nextScale <= 1.001 ? 1 : nextScale;
       view.tx = (c.x - sr.left) - pinch.wx * view.scale;
       view.ty = (c.y - sr.top) - pinch.wy * view.scale;
-      if(view.scale <= 1.001){ view.scale = 1; view.tx = 0; view.ty = 0; }
-      applyView(false);
+      applyView(true);
       return;
     }
-    if(pan && pts.size === 1 && view.scale > 1 && e.pointerType !== "touch"){
+    if(mode === "pan" && pan && pan.pointerId === e.pointerId && pts.size === 1 && isZoomed()){
+      e.preventDefault();
       const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
-      if(Math.abs(dx) + Math.abs(dy) > 6) pan.moved = true;
-      if(pan.moved){ view.tx = pan.tx + dx; view.ty = pan.ty + dy; applyView(); }
+      if(!pan.moved && Math.hypot(dx, dy) > 6){ pan.moved = true; clearPendingTap(); }
+      if(pan.moved){ view.tx = pan.tx + dx; view.ty = pan.ty + dy; applyView(true); }
+      return;
+    }
+    if(mode === "swipe" && pts.size === 1){
+      if(Math.hypot(e.clientX - p.sx, e.clientY - p.sy) > 12) clearPendingTap();
     }
   });
   const finish = e => {
     const p = pts.get(e.pointerId);
     pts.delete(e.pointerId);
-    if(pinch && pts.size < 2){ pinch = null; justPinchedUntil = Date.now() + 300; if(pts.size === 1){ const r=[...pts.values()][0]; pan={x:r.x,y:r.y,tx:view.tx,ty:view.ty,moved:true}; } else pan=null; saveSettings(); scheduleSharpen(); return; }
-    if(!p || e.type === "pointercancel" || Date.now() < justPinchedUntil){ pan = null; return; }
-    const dx = e.clientX - p.sx, dy = e.clientY - p.sy, dt = Date.now() - p.t;
-    const wasPan = pan && pan.moved;
+    if(mode === "pinch" && pts.size < 2){
+      pinch = null;
+      justPinchedUntil = Date.now() + 300;
+      applyView(true);
+      saveSettings(); scheduleSharpen();
+      if(pts.size === 1 && isZoomed()){
+        const [rId, r] = [...pts.entries()][0];
+        mode = "pan";
+        pan = {pointerId: rId, x:r.x, y:r.y, tx:view.tx, ty:view.ty, moved:true};
+      }else{
+        mode = "idle";
+        pan = null;
+      }
+      return;
+    }
+    if(pts.size > 0) return;
+    const prevMode = mode;
+    const wasPan = !!(pan && pan.moved);
+    mode = "idle";
     pan = null;
+    if(!p || e.type === "pointercancel" || Date.now() < justPinchedUntil) return;
     if(wasPan) return;
-    if(view.scale <= 1 && Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.6 && dt < 700){
+    const dx = e.clientX - p.sx, dy = e.clientY - p.sy, dt = Date.now() - p.t;
+    if(!isZoomed() && prevMode === "swipe" && Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.4 && dt < 1500){
+      clearPendingTap();
       const swipeRight = dx > 0;
       if(isRtl() === swipeRight) goNext(); else goPrev();
       return;
     }
-    if(Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 350){
-      const now = Date.now();
-      if(now - lastTapAt < 320){
-        clearPendingTap();
-        if(view.scale > 1) resetView(); else zoomAt(e.clientX, e.clientY, 2);
-        saveSettings(); scheduleSharpen();
-        lastTapAt = 0; return;
-      }
-      lastTapAt = now;
+    if(Math.hypot(dx, dy) < 12 && dt < 350){
       const rel = e.clientX / innerWidth;
+      // 等倍時の画面端タップはダブルタップ待ちせず即ページ送り
+      if(!isZoomed() && (rel < 0.22 || rel > 0.78)){
+        clearPendingTap();
+        turnFromSide(rel < 0.22 ? "left" : "right");
+        return;
+      }
+      const now = Date.now();
+      if(now - lastTapAt < 320 && Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY) < 48){
+        clearPendingTap();
+        if(isZoomed()) resetView(); else zoomAt(e.clientX, e.clientY, 2);
+        saveSettings(); scheduleSharpen();
+        return;
+      }
+      lastTapAt = now; lastTapX = e.clientX; lastTapY = e.clientY;
       const token = ++tapToken;
       clearTimeout(tapTimer);
       tapTimer = setTimeout(() => {
         if(token !== tapToken || reader.penActive) return;
         lastTapAt = 0;
-        if(view.scale <= 1.02 && rel < 0.22) turnFromSide("left");
-        else if(view.scale <= 1.02 && rel > 0.78) turnFromSide("right");
-        else $("#reader").classList.toggle("chrome-hidden");
-      }, 330);
+        $("#reader").classList.toggle("chrome-hidden");
+      }, 320);
     }
   };
   stage.addEventListener("pointerup", finish);
   stage.addEventListener("pointercancel", finish);
-  // iOS Safari: ページ自体のピンチ拡大を止め、アプリの拡大に振り替える
-  stage.addEventListener("touchstart", e => {
-    if([...e.touches].some(t => t.touchType === "stylus")){ touchPan = null; return; }
-    if(e.target.closest("button")){ touchPan = null; return; }
-    if(e.touches.length === 1 && view.scale > 1 && !reader.penActive){
-      const t = e.touches[0];
-      touchPan = {x:t.clientX, y:t.clientY, tx:view.tx, ty:view.ty};
-    }else touchPan = null;
-  }, {passive:true});
+  stage.addEventListener("lostpointercapture", e => {
+    pts.delete(e.pointerId);
+    if(pts.size === 0){ mode = "idle"; pan = null; pinch = null; }
+  });
+  // iOS Safari: ブラウザ標準のピンチ拡大・スクロールだけ抑止する（移動・拡大の計算は行わない）
   stage.addEventListener("touchmove", e => {
-    if(e.touches.length > 1){
-      e.preventDefault(); touchPan = null;
-      touchMid = {x:(e.touches[0].clientX+e.touches[1].clientX)/2, y:(e.touches[0].clientY+e.touches[1].clientY)/2};
-      return;
-    }
-    if(touchPan && e.touches.length === 1 && view.scale > 1){
-      e.preventDefault();
-      const t = e.touches[0];
-      view.tx = touchPan.tx + (t.clientX - touchPan.x);
-      view.ty = touchPan.ty + (t.clientY - touchPan.y);
-      applyView();
-    }
-  }, {passive:false});
-  stage.addEventListener("touchend", () => { touchPan = null; }, {passive:true});
-  stage.addEventListener("touchcancel", () => { touchPan = null; }, {passive:true});
-  stage.addEventListener("gesturestart", e => {
+    if(e.target.closest("button")) return;
+    if([...e.touches].some(t => t.touchType === "stylus")) return;
     e.preventDefault();
-    const m = touchMid || {x: e.clientX, y: e.clientY};
-    const sr = stage.getBoundingClientRect();
-    gZoom = pinch ? null : {scale: view.scale,
-      wx: (m.x - sr.left - view.tx) / view.scale,
-      wy: (m.y - sr.top - view.ty) / view.scale};
   }, {passive:false});
-  stage.addEventListener("gesturechange", e => {
-    e.preventDefault();
-    if(pinch || !gZoom) return;   // 指の動きで拡大できている時は二重に効かせない
-    const m = touchMid || {x: e.clientX, y: e.clientY};
-    const sr = stage.getBoundingClientRect();
-    view.scale = clamp(gZoom.scale * e.scale, 1, 5);
-    view.tx = (m.x - sr.left) - gZoom.wx * view.scale;
-    view.ty = (m.y - sr.top) - gZoom.wy * view.scale;
-    if(view.scale <= 1.001){ view.scale = 1; view.tx = 0; view.ty = 0; }
-    applyView(false);
-  }, {passive:false});
-  stage.addEventListener("gestureend", e => { e.preventDefault(); const wasZoom = !!gZoom; gZoom = null; touchMid = null; if(wasZoom){ applyView(); justPinchedUntil = Date.now() + 300; scheduleSharpen(); } }, {passive:false});
-  stage.addEventListener("lostpointercapture", e => { pts.delete(e.pointerId); });
+  const blockGesture = e => { e.preventDefault(); };
+  stage.addEventListener("gesturestart", blockGesture, {passive:false});
+  stage.addEventListener("gesturechange", blockGesture, {passive:false});
+  stage.addEventListener("gestureend", blockGesture, {passive:false});
 }
 
 function attachInkHandlers(ink, page){
