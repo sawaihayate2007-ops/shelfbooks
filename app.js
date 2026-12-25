@@ -994,14 +994,13 @@ function attachStageGestures(){
   const dist2 = () => { const [a,b] = [...pts.values()]; return Math.hypot(a.x-b.x, a.y-b.y); };
   const center2 = () => { const [a,b] = [...pts.values()]; return {x:(a.x+b.x)/2, y:(a.y+b.y)/2}; };
 
-  stage.addEventListener("pointerdown", e => {
-    if(canDraw(e)) return;   // 描く入力はink層が受ける
-    if(reader.penActive || isPalm(e)) return;            // 書き込み中の手のひらは無視
-    if(e.target.closest("button")) return;
-    for(const [id,p] of pts) if(Date.now() - (p.lastAt || p.t) > 30000) pts.delete(id);
+  // 指はTouch Events、マウスはPointer Eventsで受ける（同じ状態機械に流し、二重処理しない）。
+  // v40で指もPointer Eventsだけに寄せたら実機で指の移動・拡大が効かなくなったため、
+  // v39まで実機で動いていた指=touch系の受け口に戻す。ペンはink層が受ける。
+  const startPoint = (id, x, y) => {
+    for(const [pid,pt] of pts) if(Date.now() - (pt.lastAt || pt.t) > 30000) pts.delete(pid);
     if(pts.size === 0){ gestureStartView = {...view}; gestureStartAt = Date.now(); }
-    pts.set(e.pointerId, {x:e.clientX, y:e.clientY, sx:e.clientX, sy:e.clientY, t:Date.now(), lastAt:Date.now()});
-    try{ stage.setPointerCapture(e.pointerId); }catch{}
+    pts.set(id, {x, y, sx:x, sy:y, t:Date.now(), lastAt:Date.now()});
     if(pts.size === 2){
       clearPendingTap();
       const sr0 = stage.getBoundingClientRect(), c0 = center2();
@@ -1013,41 +1012,40 @@ function attachStageGestures(){
     }else if(pts.size === 1){
       if(isZoomed()){
         mode = "pan";
-        pan = {pointerId: e.pointerId, x:e.clientX, y:e.clientY, tx:view.tx, ty:view.ty, moved:false};
+        pan = {pointerId: id, x, y, tx:view.tx, ty:view.ty, moved:false};
       }else{
         mode = "swipe";
         pan = null;
       }
     }
-  });
-  stage.addEventListener("pointermove", e => {
-    if(!pts.has(e.pointerId)) return;
-    const p = pts.get(e.pointerId);
-    p.x = e.clientX; p.y = e.clientY; p.lastAt = Date.now();
+  };
+  const movePoint = (id, x, y) => {
+    if(!pts.has(id)) return false;
+    const p = pts.get(id);
+    p.x = x; p.y = y; p.lastAt = Date.now();
     if(mode === "pinch" && pinch && pts.size === 2){
-      e.preventDefault();
       const sr = stage.getBoundingClientRect(), c = center2();
       const nextScale = clamp(pinch.scale * dist2() / pinch.dist, 1, 5);
       view.scale = nextScale <= 1.001 ? 1 : nextScale;
       view.tx = (c.x - sr.left) - pinch.wx * view.scale;
       view.ty = (c.y - sr.top) - pinch.wy * view.scale;
       applyView(true);
-      return;
+      return true;
     }
-    if(mode === "pan" && pan && pan.pointerId === e.pointerId && pts.size === 1 && isZoomed()){
-      e.preventDefault();
-      const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
+    if(mode === "pan" && pan && pan.pointerId === id && pts.size === 1 && isZoomed()){
+      const dx = x - pan.x, dy = y - pan.y;
       if(!pan.moved && Math.hypot(dx, dy) > 6){ pan.moved = true; clearPendingTap(); }
       if(pan.moved){ view.tx = pan.tx + dx; view.ty = pan.ty + dy; applyView(true); }
-      return;
+      return true;
     }
     if(mode === "swipe" && pts.size === 1){
-      if(Math.hypot(e.clientX - p.sx, e.clientY - p.sy) > 12) clearPendingTap();
+      if(Math.hypot(x - p.sx, y - p.sy) > 12) clearPendingTap();
     }
-  });
-  const finish = e => {
-    const p = pts.get(e.pointerId);
-    pts.delete(e.pointerId);
+    return false;
+  };
+  const finishPoint = (id, x, y, cancelled) => {
+    const p = pts.get(id);
+    pts.delete(id);
     if(mode === "pinch" && pts.size < 2){
       pinch = null;
       justPinchedUntil = Date.now() + 300;
@@ -1068,9 +1066,9 @@ function attachStageGestures(){
     const wasPan = !!(pan && pan.moved);
     mode = "idle";
     pan = null;
-    if(!p || e.type === "pointercancel" || Date.now() < justPinchedUntil) return;
+    if(!p || cancelled || Date.now() < justPinchedUntil) return;
     if(wasPan) return;
-    const dx = e.clientX - p.sx, dy = e.clientY - p.sy, dt = Date.now() - p.t;
+    const dx = x - p.sx, dy = y - p.sy, dt = Date.now() - p.t;
     if(!isZoomed() && prevMode === "swipe" && Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.4 && dt < 1500){
       clearPendingTap();
       const swipeRight = dx > 0;
@@ -1078,7 +1076,7 @@ function attachStageGestures(){
       return;
     }
     if(Math.hypot(dx, dy) < 12 && dt < 350){
-      const rel = e.clientX / innerWidth;
+      const rel = x / innerWidth;
       // 等倍時の画面端タップはダブルタップ待ちせず即ページ送り
       if(!isZoomed() && (rel < 0.22 || rel > 0.78)){
         clearPendingTap();
@@ -1086,13 +1084,13 @@ function attachStageGestures(){
         return;
       }
       const now = Date.now();
-      if(now - lastTapAt < 320 && Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY) < 48){
+      if(now - lastTapAt < 320 && Math.hypot(x - lastTapX, y - lastTapY) < 48){
         clearPendingTap();
-        if(isZoomed()) resetView(); else zoomAt(e.clientX, e.clientY, 2);
+        if(isZoomed()) resetView(); else zoomAt(x, y, 2);
         saveSettings(); scheduleSharpen();
         return;
       }
-      lastTapAt = now; lastTapX = e.clientX; lastTapY = e.clientY;
+      lastTapAt = now; lastTapX = x; lastTapY = y;
       const token = ++tapToken;
       clearTimeout(tapTimer);
       tapTimer = setTimeout(() => {
@@ -1102,18 +1100,61 @@ function attachStageGestures(){
       }, 320);
     }
   };
-  stage.addEventListener("pointerup", finish);
-  stage.addEventListener("pointercancel", finish);
+
+  stage.addEventListener("pointerdown", e => {
+    if(e.pointerType === "touch") return;   // 指はtouch系で受ける（二重処理防止）
+    if(canDraw(e)) return;   // 描く入力はink層が受ける
+    if(reader.penActive || isPalm(e)) return;
+    if(e.target.closest("button")) return;
+    startPoint(e.pointerId, e.clientX, e.clientY);
+    try{ stage.setPointerCapture(e.pointerId); }catch{}
+  });
+  stage.addEventListener("pointermove", e => {
+    if(e.pointerType === "touch") return;
+    if(movePoint(e.pointerId, e.clientX, e.clientY)) e.preventDefault();
+  });
+  stage.addEventListener("pointerup", e => {
+    if(e.pointerType === "touch") return;
+    finishPoint(e.pointerId, e.clientX, e.clientY, false);
+  });
+  stage.addEventListener("pointercancel", e => {
+    if(e.pointerType === "touch") return;
+    finishPoint(e.pointerId, e.clientX, e.clientY, true);
+  });
   stage.addEventListener("lostpointercapture", e => {
+    if(e.pointerType === "touch") return;
     pts.delete(e.pointerId);
     if(pts.size === 0){ mode = "idle"; pan = null; pinch = null; }
   });
-  // iOS Safari: ブラウザ標準のピンチ拡大・スクロールだけ抑止する（移動・拡大の計算は行わない）
+
+  const touchId = t => "t" + t.identifier;
+  const isStylusTouch = t => t.touchType === "stylus";
+  stage.addEventListener("touchstart", e => {
+    if(e.target.closest("button")) return;
+    for(const t of e.changedTouches){
+      if(isStylusTouch(t)) continue;              // ペンはink層が受ける
+      if(reader.penActive) continue;              // 書き込み中の手のひらは無視
+      if((t.radiusX || 0) > 40 && (t.radiusY || 0) > 40) continue; // 手のひら
+      startPoint(touchId(t), t.clientX, t.clientY);
+    }
+  }, {passive:true});
   stage.addEventListener("touchmove", e => {
     if(e.target.closest("button")) return;
-    if([...e.touches].some(t => t.touchType === "stylus")) return;
-    e.preventDefault();
+    if([...e.touches].some(isStylusTouch)) return;
+    e.preventDefault();   // ブラウザ標準のピンチ拡大・スクロールを止める
+    for(const t of e.changedTouches){
+      if(isStylusTouch(t)) continue;
+      movePoint(touchId(t), t.clientX, t.clientY);
+    }
   }, {passive:false});
+  const touchFinish = cancelled => e => {
+    for(const t of e.changedTouches){
+      if(isStylusTouch(t)) continue;
+      finishPoint(touchId(t), t.clientX, t.clientY, cancelled);
+    }
+  };
+  stage.addEventListener("touchend", touchFinish(false));
+  stage.addEventListener("touchcancel", touchFinish(true));
   const blockGesture = e => { e.preventDefault(); };
   stage.addEventListener("gesturestart", blockGesture, {passive:false});
   stage.addEventListener("gesturechange", blockGesture, {passive:false});
