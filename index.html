@@ -9,10 +9,10 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.svg">
-<link rel="stylesheet" href="styles.css?v=20261225v42">
+<link rel="stylesheet" href="styles.css?v=20261225v43">
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js" defer></script>
-<script src="app.js?v=20261225v42" defer></script>
+<script src="app.js?v=20261225v43" defer></script>
 <style>
 /* 旧キャッシュのCSSが残ってもペンケースだけは右端縦置きにする */
 #inkBar{position:absolute;right:66px;top:50%;transform:translateY(-50%);flex-direction:column;max-width:none}
@@ -25,7 +25,7 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><div><h1>ShelfBooks</h1><p>本棚PDF・コミックビューア <span class="app-version">v42</span></p></div></div>
+  <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><div><h1>ShelfBooks</h1><p>本棚PDF・コミックビューア <span class="app-version">v43</span></p></div></div>
   <div class="top-actions">
     <label class="search"><span aria-hidden="true">⌕</span><input id="searchInput" type="search" placeholder="書籍名を検索" autocomplete="off"></label>
     <select id="sortSelect" aria-label="並び替え">
@@ -41,6 +41,7 @@
     </div>
     <button id="addFolderBtn" class="ghost">＋ フォルダ</button>
     <button id="updateBtn" class="ghost dark">更新</button>
+    <button id="driveImportBtn" class="ghost dark">Driveから追加</button>
     <button id="importBtn" class="primary">＋ 本を追加</button>
     <input id="fileInput" type="file" multiple hidden accept=".pdf,.zip,.cbz,application/pdf,application/zip,image/*">
   </div>
@@ -159,7 +160,7 @@
       <button id="pinSetBtn">今のページをピン留め</button>
       <button id="readerSettingsBtn">表示設定</button>
     </span></span>
-    <span class="app-version" title="ShelfBooksのバージョン">v42</span>
+    <span class="app-version" title="ShelfBooksのバージョン">v43</span>
   </header>
 
   <footer id="readerFooter" class="reader-chrome">

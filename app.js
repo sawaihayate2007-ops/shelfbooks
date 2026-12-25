@@ -378,6 +378,71 @@ async function importFiles(fileList){
   }
   await refreshBooks();
 }
+const DRIVE_CLIENT_ID = "265659491835-bu1raval6qiknn05plbs53anlrfumefd.apps.googleusercontent.com";
+const DRIVE_API_KEY = "AIzaSyAgu2EgiscQTdmNtzXYeLuv8BiybSJhst0";
+let driveToken = null, driveLibs = null;
+function loadScript(src){
+  return new Promise((res, rej) => {
+    const el = document.createElement("script");
+    el.src = src; el.onload = res; el.onerror = () => rej(new Error("Googleの部品を読み込めませんでした"));
+    document.head.appendChild(el);
+  });
+}
+async function ensureDriveLibs(){
+  if(!driveLibs){
+    driveLibs = (async () => {
+      await loadScript("https://apis.google.com/js/api.js");
+      await loadScript("https://accounts.google.com/gsi/client");
+      await new Promise(res => gapi.load("picker", res));
+    })();
+  }
+  return driveLibs;
+}
+function requestDriveToken(){
+  return new Promise((res, rej) => {
+    const client = google.accounts.oauth2.initTokenClient({
+      client_id: DRIVE_CLIENT_ID,
+      scope: "https://www.googleapis.com/auth/drive.readonly",
+      callback: r => r && r.access_token ? res(r.access_token) : rej(new Error("Googleへのサインインが完了しませんでした")),
+      error_callback: () => rej(new Error("Googleへのサインインがキャンセルされました")),
+    });
+    client.requestAccessToken({prompt: driveToken ? "" : "consent"});
+  });
+}
+async function importFromDrive(){
+  try{
+    toast("Google Driveを開いています…");
+    await ensureDriveLibs();
+    driveToken = await requestDriveToken();
+    const view = new google.picker.DocsView(google.picker.ViewId.DOCS)
+      .setMimeTypes("application/pdf,application/zip,image/jpeg,image/png,image/webp")
+      .setIncludeFolders(true);
+    const picker = new google.picker.PickerBuilder()
+      .setAppId(DRIVE_CLIENT_ID.split("-")[0])
+      .setOAuthToken(driveToken)
+      .setDeveloperKey(DRIVE_API_KEY)
+      .addView(view)
+      .enableFeature(google.picker.Feature.MULTISELECT_ENABLED)
+      .setCallback(async data => {
+        if(data.action !== google.picker.Action.PICKED) return;
+        const files = [];
+        for(const doc of data.docs){
+          toast(`Driveから取得中: ${doc.name}`);
+          const r = await fetch(`https://www.googleapis.com/drive/v3/files/${doc.id}?alt=media`, {
+            headers: {Authorization: `Bearer ${driveToken}`},
+          });
+          if(!r.ok) throw new Error(`${doc.name}を取得できませんでした（${r.status}）`);
+          files.push(new File([await r.blob()], doc.name, {type: doc.mimeType || ""}));
+        }
+        await importFiles(files);
+      })
+      .build();
+    picker.setVisible(true);
+  }catch(err){
+    console.error(err);
+    toast("Driveから追加できませんでした: " + (err.message || err));
+  }
+}
 async function addDemoBook(){
   const canvas = document.createElement("canvas");
   canvas.width = 640; canvas.height = 905;
@@ -1582,6 +1647,7 @@ function init(){
     location.reload();
   };
   $("#importBtn").onclick = () => $("#fileInput").click();
+  $("#driveImportBtn").onclick = importFromDrive;
   $("#emptyImportBtn").onclick = () => $("#fileInput").click();
   $("#demoBtn").onclick = addDemoBook;
   $("#fileInput").onchange = e => { importFiles(e.target.files); e.target.value = ""; };
