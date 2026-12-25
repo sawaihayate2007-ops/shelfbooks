@@ -301,3 +301,11 @@ dialog label{display:grid;gap:.35rem;font-weight:600;font-size:.9rem}
 .drive-size{color:#8a7a55;font-size:.8rem;flex:none}
 .drive-msg{color:#8a7a55;padding:18px;text-align:center}
 .drive-foot{display:flex;justify-content:space-between;align-items:center;padding:12px 18px;border-top:1px solid #e5d9bd}
+.book{position:relative}
+.book-check{position:absolute;top:8px;left:8px;z-index:3;width:26px;height:26px;border-radius:999px;background:#fff;border:2px solid #b39b5e;display:flex;align-items:center;justify-content:center;font-weight:900;color:#fff}
+.book.selected .book-check{background:#2563eb;border-color:#2563eb}
+.book.selected{outline:3px solid #2563eb;outline-offset:2px;border-radius:12px}
+#selectBar{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:55;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center;background:rgba(15,23,42,.95);color:#e2e8f0;padding:10px 14px;border-radius:16px;box-shadow:0 16px 40px rgba(0,0,0,.35);max-width:calc(100% - 24px)}
+#selectBar[hidden]{display:none}
+#selectBar button,#selectBar select{border:1px solid #334155;background:#1e293b;color:#e2e8f0;border-radius:10px;padding:8px 12px;cursor:pointer}
+#selectBar button.danger{background:#e11d48;border-color:#e11d48;color:#fff}

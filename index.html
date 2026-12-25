@@ -9,10 +9,10 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.svg">
-<link rel="stylesheet" href="styles.css?v=20261225v44">
+<link rel="stylesheet" href="styles.css?v=20261225v45">
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js" defer></script>
-<script src="app.js?v=20261225v44" defer></script>
+<script src="app.js?v=20261225v45" defer></script>
 <style>
 /* 旧キャッシュのCSSが残ってもペンケースだけは右端縦置きにする */
 #inkBar{position:absolute;right:66px;top:50%;transform:translateY(-50%);flex-direction:column;max-width:none}
@@ -25,7 +25,7 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><div><h1>ShelfBooks</h1><p>本棚PDF・コミックビューア <span class="app-version">v44</span></p></div></div>
+  <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><div><h1>ShelfBooks</h1><p>本棚PDF・コミックビューア <span class="app-version">v45</span></p></div></div>
   <div class="top-actions">
     <label class="search"><span aria-hidden="true">⌕</span><input id="searchInput" type="search" placeholder="書籍名を検索" autocomplete="off"></label>
     <select id="sortSelect" aria-label="並び替え">
@@ -41,6 +41,7 @@
     </div>
     <button id="addFolderBtn" class="ghost">＋ フォルダ</button>
     <button id="updateBtn" class="ghost dark">更新</button>
+    <button id="selectModeBtn" class="ghost dark">選択</button>
     <button id="driveImportBtn" class="ghost dark">Driveから追加</button>
     <button id="importBtn" class="primary">＋ 本を追加</button>
     <input id="fileInput" type="file" multiple hidden accept=".pdf,.zip,.cbz,application/pdf,application/zip,image/*">
@@ -160,7 +161,7 @@
       <button id="pinSetBtn">今のページをピン留め</button>
       <button id="readerSettingsBtn">表示設定</button>
     </span></span>
-    <span class="app-version" title="ShelfBooksのバージョン">v44</span>
+    <span class="app-version" title="ShelfBooksのバージョン">v45</span>
   </header>
 
   <footer id="readerFooter" class="reader-chrome">
@@ -199,6 +200,16 @@
 </template>
 
 <noscript>ShelfBooksを使うにはJavaScriptを有効にしてください。</noscript>
+<div id="selectBar" hidden>
+  <span id="selectLabel">0冊選択中</span>
+  <button id="selectAllBtn">全て選択</button>
+  <select id="selectFolder" aria-label="移動先フォルダ"></select>
+  <button id="selectMoveBtn">フォルダへ移動</button>
+  <button id="selectDoneBtn">既読にする</button>
+  <button id="selectUnreadBtn">未読に戻す</button>
+  <button id="selectDeleteBtn" class="danger">削除</button>
+  <button id="selectCancelBtn">選択をやめる</button>
+</div>
 <div id="driveModal" hidden>
   <div class="drive-box" role="dialog" aria-label="Google Driveから追加">
     <div class="drive-head"><strong>Google Driveから追加</strong><button id="driveCloseBtn" aria-label="閉じる">✕</button></div>

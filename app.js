@@ -179,6 +179,18 @@ function visibleBooks(){
   }[settings.sort] || (() => 0);
   return list.sort(by);
 }
+let selectMode = false;
+const selectedBooks = new Set();
+function updateSelectBar(){
+  $("#selectBar").hidden = !selectMode;
+  $("#selectModeBtn").textContent = selectMode ? "選択中" : "選択";
+  $("#selectLabel").textContent = `${selectedBooks.size}冊選択中`;
+  const sel = $("#selectFolder");
+  const cur = sel.value;
+  sel.innerHTML = `<option value="">フォルダなし</option>` +
+    allFolderPaths().map(f => `<option value="${escapeHtml(f)}">${"　".repeat(f.split("/").length - 1)}${escapeHtml(f)}</option>`).join("");
+  sel.value = cur;
+}
 function renderShelf(){
   $("#countAll").textContent = books.length || "";
   $("#countUnread").textContent = books.filter(b => b.state === "unread").length || "";
@@ -260,7 +272,8 @@ function renderShelf(){
   const list = visibleBooks();
   $("#emptyState").hidden = books.length > 0;
   grid.innerHTML = list.map(b => `
-    <div class="book" data-id="${b.id}" role="button" tabindex="0" aria-label="${escapeHtml(b.title)}を開く">
+    <div class="book${selectMode && selectedBooks.has(b.id) ? " selected" : ""}" data-id="${b.id}" role="button" tabindex="0" aria-label="${escapeHtml(b.title)}を開く">
+      ${selectMode ? `<span class="book-check">${selectedBooks.has(b.id) ? "✓" : ""}</span>` : ""}
       <div class="cover-wrap">
         ${b.cover ? `<img class="cover" src="${b.cover}" alt="">` : `<div class="cover-fallback">${escapeHtml(b.title)}</div>`}
         <div class="spine-title">${escapeHtml(b.title)}</div>
@@ -276,12 +289,19 @@ function renderShelf(){
   $$(".book", grid).forEach(el => {
     el.addEventListener("click", e => {
       if(e.target.closest("[data-menu]")) return;
+      if(selectMode){
+        if(selectedBooks.has(el.dataset.id)) selectedBooks.delete(el.dataset.id);
+        else selectedBooks.add(el.dataset.id);
+        renderShelf();
+        return;
+      }
       openReader(el.dataset.id);
     });
-    el.addEventListener("keydown", e => { if(e.key === "Enter") openReader(el.dataset.id); });
+    el.addEventListener("keydown", e => { if(e.key === "Enter" && !selectMode) openReader(el.dataset.id); });
   });
   $$("[data-menu]", grid).forEach(btn => btn.onclick = e => { e.stopPropagation(); openEdit(btn.dataset.menu); });
   if(books.length && !list.length) grid.innerHTML = `<p style="color:var(--muted)">条件に合う本がありません。</p>`;
+  updateSelectBar();
 }
 
 /* ---------------- import ---------------- */
@@ -1707,6 +1727,44 @@ function init(){
   };
   $("#importBtn").onclick = () => $("#fileInput").click();
   $("#driveImportBtn").onclick = importFromDrive;
+  $("#selectModeBtn").onclick = () => {
+    selectMode = !selectMode;
+    if(!selectMode) selectedBooks.clear();
+    renderShelf();
+  };
+  $("#selectCancelBtn").onclick = () => { selectMode = false; selectedBooks.clear(); renderShelf(); };
+  $("#selectAllBtn").onclick = () => { visibleBooks().forEach(b => selectedBooks.add(b.id)); renderShelf(); };
+  const selectedList = () => books.filter(b => selectedBooks.has(b.id));
+  $("#selectMoveBtn").onclick = async () => {
+    const list = selectedList(); if(!list.length) return;
+    for(const b of list){ b.folder = $("#selectFolder").value; await dbPut("books", b); }
+    toast(`${list.length}冊を移動しました`);
+    selectedBooks.clear(); renderShelf();
+  };
+  $("#selectDoneBtn").onclick = async () => {
+    const list = selectedList(); if(!list.length) return;
+    for(const b of list){ b.state = "done"; await dbPut("books", b); }
+    toast(`${list.length}冊を既読にしました`);
+    selectedBooks.clear(); renderShelf();
+  };
+  $("#selectUnreadBtn").onclick = async () => {
+    const list = selectedList(); if(!list.length) return;
+    for(const b of list){ b.state = "unread"; await dbPut("books", b); }
+    toast(`${list.length}冊を未読に戻しました`);
+    selectedBooks.clear(); renderShelf();
+  };
+  $("#selectDeleteBtn").onclick = async () => {
+    const list = selectedList(); if(!list.length) return;
+    if(!confirm(`${list.length}冊を本棚から削除しますか？書き込みも消えます。`)) return;
+    for(const b of list){
+      await dbDelete("books", b.id);
+      await dbDelete("files", b.id);
+      for(const r of await dbAnnotationsByBook(b.id)) await dbDelete("annotations", r.key);
+    }
+    toast(`${list.length}冊を削除しました`);
+    selectedBooks.clear();
+    await refreshBooks();
+  };
   $("#driveCloseBtn").onclick = () => { $("#driveModal").hidden = true; };
   let driveSearchTimer;
   $("#driveSearch").oninput = e => {
