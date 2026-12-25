@@ -391,9 +391,7 @@ function loadScript(src){
 async function ensureDriveLibs(){
   if(!driveLibs){
     driveLibs = (async () => {
-      await loadScript("https://apis.google.com/js/api.js");
       await loadScript("https://accounts.google.com/gsi/client");
-      await new Promise(res => gapi.load("picker", res));
     })();
   }
   return driveLibs;
@@ -409,35 +407,96 @@ function requestDriveToken(){
     client.requestAccessToken({prompt: driveToken ? "" : "consent"});
   });
 }
+const driveState = {stack: [{id: "root", name: "マイドライブ"}], selected: new Map(), search: ""};
+async function driveListFiles(){
+  const mime = "(mimeType='application/vnd.google-apps.folder' or mimeType='application/pdf' or mimeType='application/zip' or mimeType contains 'image/')";
+  let q;
+  if(driveState.search){
+    q = `name contains '${driveState.search.replace(/'/g, "\\'")}' and trashed=false and ${mime}`;
+  }else{
+    const parent = driveState.stack[driveState.stack.length - 1].id;
+    q = `'${parent}' in parents and trashed=false and ${mime}`;
+  }
+  const files = [];
+  let pageToken = "";
+  do{
+    const params = new URLSearchParams({
+      q, fields: "nextPageToken,files(id,name,mimeType,size)",
+      orderBy: "folder,name", pageSize: "200", spaces: "drive",
+    });
+    if(pageToken) params.set("pageToken", pageToken);
+    const r = await fetch(`https://www.googleapis.com/drive/v3/files?${params}`, {
+      headers: {Authorization: `Bearer ${driveToken}`},
+    });
+    if(!r.ok) throw new Error(`Driveの一覧を取得できませんでした（${r.status}）`);
+    const data = await r.json();
+    files.push(...(data.files || []));
+    pageToken = data.nextPageToken || "";
+  }while(pageToken);
+  return files;
+}
+function renderDriveCrumbs(){
+  $("#driveCrumbs").innerHTML = driveState.search
+    ? `<span>検索結果: ${escapeHtml(driveState.search)}</span>`
+    : driveState.stack.map((c, i) =>
+        `<button data-crumb="${i}">${escapeHtml(c.name)}</button>`).join("<span> › </span>");
+  $$("#driveCrumbs [data-crumb]").forEach(b => b.onclick = async () => {
+    driveState.stack = driveState.stack.slice(0, Number(b.dataset.crumb) + 1);
+    await refreshDriveList();
+  });
+}
+function updateDriveSel(){
+  $("#driveSelLabel").textContent = `${driveState.selected.size}件選択中`;
+  $("#driveAddBtn").disabled = !driveState.selected.size;
+}
+async function refreshDriveList(){
+  renderDriveCrumbs();
+  const list = $("#driveList");
+  list.innerHTML = `<p class="drive-msg">読み込み中…</p>`;
+  try{
+    const files = await driveListFiles();
+    if(!files.length){ list.innerHTML = `<p class="drive-msg">ここにはPDF・ZIP・画像がありません</p>`; return; }
+    list.innerHTML = files.map(f => {
+      const isFolder = f.mimeType === "application/vnd.google-apps.folder";
+      return `<div class="drive-row">
+        ${isFolder ? `<span class="drive-check"></span>` :
+          `<input type="checkbox" data-drive-check="${f.id}" ${driveState.selected.has(f.id) ? "checked" : ""}>`}
+        <button class="drive-name" data-drive-open="${f.id}" data-folder="${isFolder ? 1 : ""}" data-name="${escapeHtml(f.name)}">
+          ${isFolder ? "📁" : "📄"} ${escapeHtml(f.name)}</button>
+        <span class="drive-size">${isFolder ? "" : formatBytes(Number(f.size || 0))}</span>
+      </div>`;
+    }).join("");
+    const byId = new Map(files.map(f => [f.id, f]));
+    $$("#driveList [data-drive-check]").forEach(cb => cb.onchange = () => {
+      const f = byId.get(cb.dataset.driveCheck);
+      if(cb.checked) driveState.selected.set(f.id, f); else driveState.selected.delete(f.id);
+      updateDriveSel();
+    });
+    $$("#driveList [data-drive-open]").forEach(b => b.onclick = async () => {
+      if(b.dataset.folder){
+        driveState.search = ""; $("#driveSearch").value = "";
+        driveState.stack.push({id: b.dataset.driveOpen, name: b.dataset.name});
+        await refreshDriveList();
+      }else{
+        const cb = $(`[data-drive-check="${b.dataset.driveOpen}"]`);
+        if(cb){ cb.checked = !cb.checked; cb.onchange(); }
+      }
+    });
+  }catch(err){
+    list.innerHTML = `<p class="drive-msg">${escapeHtml(err.message || String(err))}</p>`;
+  }
+}
 async function importFromDrive(){
   try{
     toast("Google Driveを開いています…");
     await ensureDriveLibs();
     driveToken = await requestDriveToken();
-    const view = new google.picker.DocsView(google.picker.ViewId.DOCS)
-      .setMimeTypes("application/pdf,application/zip,image/jpeg,image/png,image/webp")
-      .setIncludeFolders(true);
-    const picker = new google.picker.PickerBuilder()
-      .setAppId(DRIVE_CLIENT_ID.split("-")[0])
-      .setOAuthToken(driveToken)
-      .setDeveloperKey(DRIVE_API_KEY)
-      .addView(view)
-      .enableFeature(google.picker.Feature.MULTISELECT_ENABLED)
-      .setCallback(async data => {
-        if(data.action !== google.picker.Action.PICKED) return;
-        const files = [];
-        for(const doc of data.docs){
-          toast(`Driveから取得中: ${doc.name}`);
-          const r = await fetch(`https://www.googleapis.com/drive/v3/files/${doc.id}?alt=media`, {
-            headers: {Authorization: `Bearer ${driveToken}`},
-          });
-          if(!r.ok) throw new Error(`${doc.name}を取得できませんでした（${r.status}）`);
-          files.push(new File([await r.blob()], doc.name, {type: doc.mimeType || ""}));
-        }
-        await importFiles(files);
-      })
-      .build();
-    picker.setVisible(true);
+    driveState.stack = [{id: "root", name: "マイドライブ"}];
+    driveState.selected.clear();
+    driveState.search = ""; $("#driveSearch").value = "";
+    updateDriveSel();
+    $("#driveModal").hidden = false;
+    await refreshDriveList();
   }catch(err){
     console.error(err);
     toast("Driveから追加できませんでした: " + (err.message || err));
@@ -1648,6 +1707,31 @@ function init(){
   };
   $("#importBtn").onclick = () => $("#fileInput").click();
   $("#driveImportBtn").onclick = importFromDrive;
+  $("#driveCloseBtn").onclick = () => { $("#driveModal").hidden = true; };
+  let driveSearchTimer;
+  $("#driveSearch").oninput = e => {
+    clearTimeout(driveSearchTimer);
+    driveSearchTimer = setTimeout(async () => { driveState.search = e.target.value.trim(); await refreshDriveList(); }, 400);
+  };
+  $("#driveAddBtn").onclick = async () => {
+    const docs = [...driveState.selected.values()];
+    $("#driveModal").hidden = true;
+    try{
+      const files = [];
+      for(const doc of docs){
+        toast(`Driveから取得中: ${doc.name}`);
+        const r = await fetch(`https://www.googleapis.com/drive/v3/files/${doc.id}?alt=media`, {
+          headers: {Authorization: `Bearer ${driveToken}`},
+        });
+        if(!r.ok) throw new Error(`${doc.name}を取得できませんでした（${r.status}）`);
+        files.push(new File([await r.blob()], doc.name, {type: doc.mimeType || ""}));
+      }
+      await importFiles(files);
+    }catch(err){
+      console.error(err);
+      toast("Driveから追加できませんでした: " + (err.message || err));
+    }
+  };
   $("#emptyImportBtn").onclick = () => $("#fileInput").click();
   $("#demoBtn").onclick = addDemoBook;
   $("#fileInput").onchange = e => { importFiles(e.target.files); e.target.value = ""; };
