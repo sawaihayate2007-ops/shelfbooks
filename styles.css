@@ -309,3 +309,9 @@ dialog label{display:grid;gap:.35rem;font-weight:600;font-size:.9rem}
 #selectBar[hidden]{display:none}
 #selectBar button,#selectBar select{border:1px solid #334155;background:#1e293b;color:#e2e8f0;border-radius:10px;padding:8px 12px;cursor:pointer}
 #selectBar button.danger{background:#e11d48;border-color:#e11d48;color:#fff}
+/* ペンケース寸法固定（古い取っ手40pxに押し広げられない） */
+#inkBar{width:46px;flex-wrap:nowrap;box-sizing:border-box}
+#inkBar.horizontal{width:auto;height:46px;flex-wrap:nowrap;max-width:calc(100% - 8px);overflow-x:auto;overflow-y:hidden}
+#inkHandle{width:24px;height:24px;font-size:14px;background:none;color:#64748b;border-radius:8px;padding:0}
+.pc-grip-row{flex:none}
+#inkBar > *{flex:none}

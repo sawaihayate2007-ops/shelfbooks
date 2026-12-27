@@ -1173,7 +1173,7 @@ function attachStageGestures(){
       view.scale = nextScale <= 1.001 ? 1 : nextScale;
       view.tx = (c.x - sr.left) - pinch.wx * view.scale;
       view.ty = (c.y - sr.top) - pinch.wy * view.scale;
-      applyView(true);
+      applyView(false); // ピンチ中は端寄せしない（指中心を守る）
       return true;
     }
     if(mode === "pan" && pan && pan.pointerId === id && pts.size === 1 && isZoomed()){
@@ -1193,6 +1193,7 @@ function attachStageGestures(){
     if(mode === "pinch" && pts.size < 2){
       pinch = null;
       justPinchedUntil = Date.now() + 300;
+      reader.justPinchedUntil = justPinchedUntil;
       applyView(true);
       saveSettings(); scheduleSharpen();
       if(pts.size === 1 && isZoomed()){
@@ -1274,7 +1275,8 @@ function attachStageGestures(){
   const touchId = t => "t" + t.identifier;
   const isStylusTouch = t => t.touchType === "stylus";
   stage.addEventListener("touchstart", e => {
-    if(e.target.closest("button")) return;
+    // 2本目の指、または端ボタン上の指もピンチの相方として受ける
+    if(e.target.closest("button") && pts.size === 0 && !e.target.closest(".edge-turn")) return;
     for(const t of e.changedTouches){
       if(isStylusTouch(t)) continue;              // ペンはink層が受ける
       if(reader.penActive) continue;              // 書き込み中の手のひらは無視
@@ -1283,7 +1285,7 @@ function attachStageGestures(){
     }
   }, {passive:true});
   stage.addEventListener("touchmove", e => {
-    if(e.target.closest("button")) return;
+    if(e.target.closest("button") && pts.size === 0) return;
     if([...e.touches].some(isStylusTouch)) return;
     e.preventDefault();   // ブラウザ標準のピンチ拡大・スクロールを止める
     for(const t of e.changedTouches){
@@ -1845,7 +1847,7 @@ function init(){
   for(const [id, side] of [["#edgeLeft","left"],["#edgeRight","right"]]){
     const b = $(id); let downId = null;
     b.addEventListener("pointerdown", e => { downId = e.pointerId; e.stopPropagation(); });
-    b.addEventListener("pointerup", e => { e.preventDefault(); e.stopPropagation(); if(e.pointerId === downId) turnFromSide(side); downId = null; });
+    b.addEventListener("pointerup", e => { e.preventDefault(); e.stopPropagation(); if(e.pointerId === downId && Date.now() > (reader.justPinchedUntil || 0)) turnFromSide(side); downId = null; });
     b.addEventListener("pointercancel", () => { downId = null; });
     b.onclick = e => { e.preventDefault(); if(e.detail === 0) turnFromSide(side); };
   }
@@ -1930,8 +1932,8 @@ function init(){
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if(Math.abs(dx) + Math.abs(dy) > 8) drag.moved = true;
       if(drag.moved){
-        bar.style.left = clamp(drag.left + dx, 0, innerWidth - 60) + "px";
-        bar.style.top = clamp(drag.top + dy, 0, innerHeight - 60) + "px";
+        bar.style.left = clamp(drag.left + dx, 4, Math.max(4, innerWidth - bar.offsetWidth - 4)) + "px";
+        bar.style.top = clamp(drag.top + dy, 4, Math.max(4, innerHeight - bar.offsetHeight - 4)) + "px";
         bar.style.right = "auto";
         bar.style.transform = "none";
       }
@@ -1947,14 +1949,19 @@ function init(){
     try{
       if(localStorage.getItem("shelfbooks-inkbar-orient") === "horizontal") bar.classList.add("horizontal");
       const pos = JSON.parse(localStorage.getItem("shelfbooks-inkbar-pos") || "null");
-      if(pos && pos.left){ bar.style.left = clamp(parseFloat(pos.left) || 0, 0, innerWidth - 60) + "px"; bar.style.top = clamp(parseFloat(pos.top) || 0, 0, innerHeight - 60) + "px"; bar.style.right = "auto"; bar.style.transform = "none"; }
+      if(pos && pos.left){ bar.style.left = clamp(parseFloat(pos.left) || 0, 4, Math.max(4, innerWidth - 60)) + "px"; bar.style.top = clamp(parseFloat(pos.top) || 0, 4, Math.max(4, innerHeight - 60)) + "px"; bar.style.right = "auto"; bar.style.transform = "none"; }
     }catch{}
     $("#inkOrient").onclick = () => {
+      const r = bar.getBoundingClientRect();
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
       const horiz = bar.classList.toggle("horizontal");
-      bar.style.left = bar.style.top = bar.style.right = bar.style.transform = "";
+      bar.style.right = "auto";
+      bar.style.transform = "none";
+      bar.style.left = clamp(cx - bar.offsetWidth / 2, 4, Math.max(4, innerWidth - bar.offsetWidth - 4)) + "px";
+      bar.style.top = clamp(cy - bar.offsetHeight / 2, 4, Math.max(4, innerHeight - bar.offsetHeight - 4)) + "px";
       try{
         localStorage.setItem("shelfbooks-inkbar-orient", horiz ? "horizontal" : "vertical");
-        localStorage.removeItem("shelfbooks-inkbar-pos");
+        localStorage.setItem("shelfbooks-inkbar-pos", JSON.stringify({left: bar.style.left, top: bar.style.top}));
       }catch{}
     };
   })();
