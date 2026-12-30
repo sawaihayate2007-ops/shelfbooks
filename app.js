@@ -859,12 +859,16 @@ async function goToPage(page, turnDir, fromHistory){
   await renderSpread(dir);
 }
 function maxPageStart(){ const t = reader.book ? reader.book.pageCount : 1; return spreadMode() ? pairStart(t) : t; }
+let lastTurnAt = 0;
+const turnLocked = () => { const n = Date.now(); if(n - lastTurnAt < 400) return true; lastTurnAt = n; return false; };
 const goNext = () => {
+  if(turnLocked()) return;
   if(reader.page >= maxPageStart()) return;
   const step = !spreadMode() ? 1 : (coverSingle() && reader.page === 1 ? 1 : 2);
   goToPage(Math.min(reader.page + step, maxPageStart()), "next");
 };
 const goPrev = () => {
+  if(turnLocked()) return;
   if(reader.page <= 1) return;
   const step = !spreadMode() ? 1 : (coverSingle() && reader.page === 2 ? 1 : 2);
   goToPage(Math.max(reader.page - step, 1), "prev");
@@ -1141,10 +1145,10 @@ function attachStageGestures(){
   // 指はTouch Events、マウスはPointer Eventsで受ける（同じ状態機械に流し、二重処理しない）。
   // v40で指もPointer Eventsだけに寄せたら実機で指の移動・拡大が効かなくなったため、
   // v39まで実機で動いていた指=touch系の受け口に戻す。ペンはink層が受ける。
-  const startPoint = (id, x, y) => {
+  const startPoint = (id, x, y, fromEdge = false) => {
     for(const [pid,pt] of pts) if(Date.now() - (pt.lastAt || pt.t) > 30000) pts.delete(pid);
     if(pts.size === 0){ gestureStartView = {...view}; gestureStartAt = Date.now(); }
-    pts.set(id, {x, y, sx:x, sy:y, t:Date.now(), lastAt:Date.now()});
+    pts.set(id, {x, y, sx:x, sy:y, t:Date.now(), lastAt:Date.now(), fromEdge});
     if(pts.size === 2){
       clearPendingTap();
       const sr0 = stage.getBoundingClientRect(), c0 = center2();
@@ -1210,7 +1214,7 @@ function attachStageGestures(){
     const wasPan = !!(pan && pan.moved);
     mode = "idle";
     pan = null;
-    if(!p || cancelled || Date.now() < justPinchedUntil) return;
+    if(!p || cancelled || p.fromEdge || Date.now() < justPinchedUntil) return;
     if(wasPan) return;
     const dx = x - p.sx, dy = y - p.sy, dt = Date.now() - p.t;
     if(!isZoomed() && prevMode === "swipe" && Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.4 && dt < 1500){
@@ -1280,7 +1284,7 @@ function attachStageGestures(){
       if(isStylusTouch(t)) continue;              // ペンはink層が受ける
       if(reader.penActive) continue;              // 書き込み中の手のひらは無視
       if(pts.size === 0 && (t.radiusX || 0) > 40 && (t.radiusY || 0) > 40) continue; // 手のひら（2本目は弾かない）
-      startPoint(touchId(t), t.clientX, t.clientY);
+      startPoint(touchId(t), t.clientX, t.clientY, !!e.target.closest(".edge-turn"));
     }
   }, {passive:true});
   stage.addEventListener("touchmove", e => {
