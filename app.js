@@ -1054,11 +1054,11 @@ function eraserDistanceToStroke(from, to, stroke, aspect){
    iOS Safari の gesture/touchmove はブラウザ標準の拡大・スクロール抑止だけに使う。 */
 const view = {scale: 1, tx: 0, ty: 0};
 const isZoomed = () => view.scale > 1.02;
-function applyView(clampEdges = true){
+function applyView(clampEdges = true, free = false){
   const spread = $("#spread"), stage = $("#readerStage");
   const cw = spread.offsetWidth, ch = spread.offsetHeight;
   const sw = stage.clientWidth, sh = stage.clientHeight;
-  if(view.scale <= 1.001){
+  if(!free && view.scale <= 1.001){
     view.scale = 1;
     view.tx = cw > 0 ? Math.round((sw - cw) / 2) : 0;
     view.ty = ch > 0 ? Math.round((sh - ch) / 2) : 0;
@@ -1076,15 +1076,15 @@ function applyView(clampEdges = true){
   settings.zoom = Math.round(view.scale * 100);
   syncZoomPill();
 }
-function zoomAt(clientX, clientY, newScale, clampEdges = true){
+function zoomAt(clientX, clientY, newScale, clampEdges = true, free = false){
   const stage = $("#readerStage"), sr = stage.getBoundingClientRect();
   const x = clientX - sr.left, y = clientY - sr.top;
-  newScale = clamp(newScale, 1, 5);
+  newScale = clamp(newScale, free ? 0.8 : 1, 5);
   const k = newScale / view.scale;
   view.tx = x - (x - view.tx) * k;
   view.ty = y - (y - view.ty) * k;
   view.scale = newScale;
-  applyView(clampEdges);
+  applyView(clampEdges, free);
 }
 function resetView(){ view.scale = 1; view.tx = 0; view.ty = 0; applyView(true); }
 let sharpenTimer = null;
@@ -1168,12 +1168,10 @@ function attachStageGestures(){
     const p = pts.get(id);
     p.x = x; p.y = y; p.lastAt = Date.now();
     if(mode === "pinch" && pinch && pts.size === 2){
-      const sr = stage.getBoundingClientRect(), c = center2();
-      const nextScale = clamp(pinch.scale * dist2() / pinch.dist, 1, 5);
-      view.scale = nextScale <= 1.001 ? 1 : nextScale;
-      view.tx = (c.x - sr.left) - pinch.wx * view.scale;
-      view.ty = (c.y - sr.top) - pinch.wy * view.scale;
-      applyView(false); // ピンチ中は端寄せしない（指中心を守る）
+      const c = center2(), d = Math.max(10, dist2());
+      // 少し動くたび基準を取り直し、指の動きにそのまま追従させる
+      zoomAt(c.x, c.y, view.scale * d / pinch.dist, false, true);
+      pinch.dist = d;
       return true;
     }
     if(mode === "pan" && pan && pan.pointerId === id && pts.size === 1 && isZoomed()){
@@ -1192,6 +1190,7 @@ function attachStageGestures(){
     pts.delete(id);
     if(mode === "pinch" && pts.size < 2){
       pinch = null;
+      if(view.scale < 1) resetView();
       justPinchedUntil = Date.now() + 300;
       reader.justPinchedUntil = justPinchedUntil;
       applyView(true);
@@ -1280,7 +1279,7 @@ function attachStageGestures(){
     for(const t of e.changedTouches){
       if(isStylusTouch(t)) continue;              // ペンはink層が受ける
       if(reader.penActive) continue;              // 書き込み中の手のひらは無視
-      if((t.radiusX || 0) > 40 && (t.radiusY || 0) > 40) continue; // 手のひら
+      if(pts.size === 0 && (t.radiusX || 0) > 40 && (t.radiusY || 0) > 40) continue; // 手のひら（2本目は弾かない）
       startPoint(touchId(t), t.clientX, t.clientY);
     }
   }, {passive:true});
